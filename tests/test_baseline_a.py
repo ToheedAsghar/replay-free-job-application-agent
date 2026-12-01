@@ -18,7 +18,14 @@ import pytest
 import uvicorn
 
 from jobagent import config
-from jobagent.baseline.agent_a import BaselineA, _resolve_radio_value, _selector_for
+from jobagent.baseline.agent_a import (
+    BaselineA,
+    _button_selector,
+    _resolve_radio_value,
+    _selector_for,
+    _sensitive_key,
+    _without_sensitive,
+)
 from jobagent.browser.session import BrowserSession
 from jobagent.llm.client import LLMClient
 from jobagent.llm.meter import Meter
@@ -27,7 +34,7 @@ from mock_ats.app import app as mock_app
 
 TEST_PRICING = {"gpt-4o-mini": {"input_per_1m": 0.15, "output_per_1m": 0.60}}
 
-FULL_NAME = "Are you authorized to work in the United States?"
+WORK_AUTH_QUESTION = "Are you authorized to work in the United States?"
 
 
 def _llm_response(content: str) -> MagicMock:
@@ -52,7 +59,7 @@ def _happy_script() -> list[str]:
         json.dumps({"action": "fill_text", "field": "Phone", "value": "(555) 123-4567"}),
         json.dumps({"action": "fill_text", "field": "City", "value": "Springfield"}),
         json.dumps({"action": "upload_file", "field": "Resume", "value": resume}),
-        json.dumps({"action": "check", "field": FULL_NAME, "value": "Yes"}),
+        json.dumps({"action": "check", "field": WORK_AUTH_QUESTION, "value": "Yes"}),
         json.dumps({"action": "fill_text", "field": "Why do you want to work here?", "value": "Because."}),
         json.dumps({"action": "click", "field": "Submit application"}),
     ]
@@ -334,7 +341,7 @@ def test_baseline_a_wrong_value_on_last_step_still_fails_the_gate(tmp_path: Path
         json.dumps(
             {"action": "upload_file", "field": "Resume", "value": str(config.resolve_path("test_data/resume.pdf"))}
         ),
-        json.dumps({"action": "check", "field": FULL_NAME, "value": "Yes"}),
+        json.dumps({"action": "check", "field": WORK_AUTH_QUESTION, "value": "Yes"}),
         json.dumps({"action": "fill_text", "field": "Why do you want to work here?", "value": "Because."}),
         # 8th and final step (max_steps=8): clobbers a verified field instead of clicking
         json.dumps({"action": "fill_text", "field": "City", "value": "Wrongtown"}),
@@ -375,7 +382,7 @@ def test_baseline_a_recovers_from_autofill_overwrite_before_submit(tmp_path: Pat
         json.dumps({"action": "fill_text", "field": "Email", "value": "jordan.example@example.com"}),
         json.dumps({"action": "fill_text", "field": "Phone", "value": "(555) 123-4567"}),
         json.dumps({"action": "upload_file", "field": "Resume", "value": resume}),
-        json.dumps({"action": "check", "field": FULL_NAME, "value": "Yes"}),
+        json.dumps({"action": "check", "field": WORK_AUTH_QUESTION, "value": "Yes"}),
         json.dumps({"action": "fill_text", "field": "Why do you want to work here?", "value": "Because."}),
         json.dumps({"action": "fill_text", "field": "City", "value": "Springfield"}),  # recovery fill
         json.dumps({"action": "click", "field": "Submit application"}),
@@ -563,3 +570,58 @@ def test_baseline_a_ai_answer_for_sensitive_field_is_never_accepted(tmp_path: Pa
     # the code-filled profile value stands and the gate still passes
     assert gate.ok, gate.failed_checks
     assert sdk.chat.completions.create.call_count == 3  # V4-rejected attempt + retried fill + click
+
+
+# ── review round 2: guard propagation, sensitive detection, button selectors ──
+
+
+def test_run_limit_trips_during_sensitive_fill(tmp_path: Path, sensitive_url: str, capsys) -> None:
+    """V8 stop must not be swallowed by _fill_sensitive's per-field error handling."""
+    run_id = "v8-sensitive-trip"
+    script = [
+        json.dumps({"action": "fill_text", "field": "Full name", "value": "Jordan Example"}),
+        json.dumps({"action": "click", "field": "Submit application"}),
+    ]
+    client, sdk = _script_client(tmp_path, run_id, script)
+    with BrowserSession(expected_domain="127.0.0.1", allow_submit=False) as session:
+        # cap 0: the sensitive fill's own note_action must stop the run before any LLM call
+        agent = _agent(client, session, run_id, limits=_limits(session, max_actions_per_page=0))
+        gate = agent.run(sensitive_url)
+    assert not gate.ok
+    assert any("max actions per page" in c for c in gate.failed_checks)
+    assert sdk.chat.completions.create.call_count == 0  # stopped before the first AI call
+    assert "max actions per page" in capsys.readouterr().out
+
+
+def test_without_sensitive_strips_legend_grouped_fields() -> None:
+    snapshot = {
+        "fields": [
+            {
+                "tag": "input",
+                "type": "radio",
+                "id": "",
+                "name": "q_123",
+                "label": "Male",  # option label alone is not sensitive — the legend is
+                "legend": "What is your gender?",
+                "required": True,
+            }
+        ],
+        "buttons": [],
+    }
+    assert _without_sensitive(snapshot)["fields"] == []
+
+
+def test_sensitive_key_uses_word_boundaries() -> None:
+    assert _sensitive_key("What is your race?") == "race"
+    assert _sensitive_key("Trace ID") is None  # 'race' must not match inside 'trace'
+    assert _sensitive_key("Security clearance") is None
+    assert _sensitive_key("Pronouns") == "pronouns"
+    assert _sensitive_key("Do you have a criminal record?") == "criminal_record"
+
+
+def test_button_selector_covers_value_aria_label_and_alt() -> None:
+    sel = _button_selector({"id": "", "text": "Apply"})
+    assert 'button:text-is("Apply")' in sel
+    assert '[value="Apply"]' in sel  # input[type=submit|button] without id
+    assert '[aria-label="Apply"]' in sel  # input with only an aria-label
+    assert '[alt="Apply"]' in sel  # input[type=image] with only an alt

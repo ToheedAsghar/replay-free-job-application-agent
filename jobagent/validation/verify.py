@@ -92,8 +92,8 @@ def success_gate(
     """The ONE shared success gate (all agents call it); logs which check failed.
 
     `post_received=None` (default) is the real-domain branch: Submit must NOT be clicked.
-    `post_received` set (mock full-submit path) replaces that rule with: the POST was
-    clicked AND received — the mock success signal.
+    `post_received` set (mock full-submit path) replaces that rule with the received rule —
+    `post_received` is the mock success signal (a received POST implies Submit was clicked).
     """
     failed: list[str] = []
     if not required_fields_correct:

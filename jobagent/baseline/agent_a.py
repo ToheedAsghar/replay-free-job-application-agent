@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import re
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -48,26 +49,28 @@ CANONICAL_FIELDS = {
 
 # Sensitive categories (specs/validation.md amendment (a); V6 text lands Phase 2, the
 # constraint applies from Phase 1 on): answered ONLY from profile["sensitive"] by code.
-SENSITIVE_MARKERS: dict[str, str] = {
-    "gender": "gender",
-    "race": "race",
-    "ethnicity": "race",
-    "disability": "disability",
-    "veteran": "veteran_status",
-    "salary": "salary",
-    "how did you hear": "how_did_you_hear",
-    "lgbtq": "lgbtq",
-    "pronoun": "pronouns",
-    "criminal": "criminal_record",
-    "conviction": "criminal_record",
+# Word-boundary patterns: bare substring "race" would match inside "trace", etc.
+# value = (pattern, profile["sensitive"] key)
+SENSITIVE_MARKERS: dict[str, tuple[str, str]] = {
+    "gender": (r"\bgender\b", "gender"),
+    "race": (r"\brace\b", "race"),
+    "ethnicity": (r"\bethnicity\b", "race"),
+    "disability": (r"\bdisability\b", "disability"),
+    "veteran": (r"\bveterans?\b", "veteran_status"),
+    "salary": (r"\bsalary\b", "salary"),
+    "how did you hear": (r"\bhow did you hear\b", "how_did_you_hear"),
+    "lgbtq": (r"\blgbtq\b", "lgbtq"),
+    "pronoun": (r"\bpronouns?\b", "pronouns"),
+    "criminal": (r"\bcriminals?\b", "criminal_record"),
+    "conviction": (r"\bconvictions?\b", "criminal_record"),
 }
 
 
 def _sensitive_key(field_key: str) -> str | None:
     """Map a page field key to its profile['sensitive'] key, or None if not sensitive."""
     low = field_key.lower()
-    for marker, profile_key in SENSITIVE_MARKERS.items():
-        if marker in low:
+    for pattern, profile_key in SENSITIVE_MARKERS.values():
+        if re.search(pattern, low):
             return profile_key
     return None
 
@@ -101,7 +104,12 @@ def _button_selector(button: dict[str, Any]) -> str:
         return f'[id="{_esc(button["id"])}"]'
     text = (button.get("text") or "").strip()
     esc = _esc(text)
-    return f'button:text-is("{esc}"), input[type="submit"][value="{esc}"], input[type="button"][value="{esc}"]'
+    return (
+        f'button:text-is("{esc}"), '
+        f'input[type="submit"][value="{esc}"], input[type="button"][value="{esc}"], '
+        f'input[type="submit"][aria-label="{esc}"], input[type="button"][aria-label="{esc}"], '
+        f'input[type="image"][alt="{esc}"]'
+    )
 
 
 def _resolve_radio_value(entry: dict[str, Any], given: str) -> str:
@@ -182,14 +190,17 @@ def _submit_found(snapshot: dict) -> bool:
     return any(SUBMIT_LIKE.search(b.get("text", "")) for b in snapshot.get("buttons", []))
 
 
+def _field_is_sensitive(field: dict) -> bool:
+    """True when any readable part of the field (incl. fieldset legend) is a sensitive question."""
+    for candidate in (field.get("label"), field.get("legend"), field.get("name"), field.get("id")):
+        if candidate and _sensitive_key(str(candidate)):
+            return True
+    return False
+
+
 def _without_sensitive(snapshot: dict) -> dict:
     """Snapshot with sensitive fields removed — the LLM never even sees those questions."""
-    fields = [
-        f
-        for f in snapshot.get("fields", [])
-        if _sensitive_key(str(f.get("label") or f.get("name") or f.get("id") or "")) is None
-    ]
-    return {**snapshot, "fields": fields}
+    return {**snapshot, "fields": [f for f in snapshot.get("fields", []) if not _field_is_sensitive(f)]}
 
 
 class BaselineA:
@@ -348,6 +359,8 @@ class BaselineA:
                 self._execute_and_verify(action, entry)
                 filled[key] = str(action.get("value", ""))
                 self.guard.note_action()
+            except RunLimitExceeded:
+                raise  # a tripped V8 limit stops the run — never swallowed here
             except Exception as exc:  # noqa: BLE001 — a fill failure is reported by the gate, not fatal
                 logger.warning("sensitive field %r not auto-filled from profile: %s", key, exc)
 
