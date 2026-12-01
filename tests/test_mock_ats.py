@@ -6,6 +6,8 @@ are fill-only). No network, no browser — TestClient only.
 
 from __future__ import annotations
 
+import re
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -26,9 +28,15 @@ RESUME_FILE = {"resume": ("resume.pdf", b"%PDF-1.4 mock resume content", "applic
 
 @pytest.fixture(autouse=True)
 def clear_submissions():
-    app.state.submissions = []
+    # .clear() requires app.state.submissions to already exist — module-level init
+    app.state.submissions.clear()
     yield
-    app.state.submissions = []
+    app.state.submissions.clear()
+
+
+def _tags(html: str) -> list[str]:
+    """Individual HTML tags, so attribute assertions stay within one element."""
+    return re.findall(r"<[^>]+>", html)
 
 
 def test_form_renders():
@@ -40,14 +48,19 @@ def test_form_renders():
 
 
 def test_expected_field_types_present():
-    html = client.get("/").text
-    assert 'name="full_name"' in html and 'type="text"' in html
-    assert 'name="email"' in html and 'type="email"' in html
-    assert 'name="phone"' in html and 'type="tel"' in html
-    assert 'name="city"' in html and 'type="text"' in html
-    assert 'name="resume"' in html and 'type="file"' in html
-    assert 'name="work_authorization"' in html and 'type="radio"' in html
-    assert 'name="why_this_role"' in html and "<textarea" in html
+    tags = _tags(client.get("/").text)
+
+    def has_tag(*attrs: str) -> bool:
+        return any(all(attr in tag for attr in attrs) for tag in tags)
+
+    # each pair must appear on the SAME tag — not merely somewhere in the document
+    assert has_tag('name="full_name"', 'type="text"')
+    assert has_tag('name="email"', 'type="email"')
+    assert has_tag('name="phone"', 'type="tel"')
+    assert has_tag('name="city"', 'type="text"')
+    assert has_tag('name="resume"', 'type="file"')
+    assert has_tag('name="work_authorization"', 'type="radio"')
+    assert has_tag('name="why_this_role"', "<textarea")
 
 
 def test_valid_submit_returns_received_signal():
@@ -72,4 +85,25 @@ def test_incomplete_submit_is_rejected():
     for missing in ("email", "phone", "city", "resume", "work_authorization", "why_this_role"):
         assert missing in body["missing"]
     # nothing recorded on rejection
+    assert app.state.submissions == []
+
+
+def test_whitespace_only_value_is_rejected():
+    # every field present, but why_this_role is whitespace — must not count as complete
+    resp = client.post("/", data={**VALID_DATA, "why_this_role": "   "}, files=RESUME_FILE)
+    assert resp.status_code == 422
+    body = resp.json()
+    assert body["status"] == "rejected"
+    assert "why_this_role" in body["missing"]
+    assert app.state.submissions == []
+
+
+def test_empty_resume_filename_is_rejected():
+    # browser can submit a file input with no file chosen → empty filename part
+    files = {"resume": ("", b"", "application/pdf")}
+    resp = client.post("/", data=VALID_DATA, files=files)
+    assert resp.status_code == 422
+    body = resp.json()
+    assert body["status"] == "rejected"
+    assert "resume" in body["missing"]
     assert app.state.submissions == []

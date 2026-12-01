@@ -14,6 +14,7 @@ from fastapi import FastAPI, File, Form, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse
 
 app = FastAPI(title="Mock ATS (variant A)")
+app.state.submissions = []  # readable before any POST — no lazy init
 
 REQUIRED_FIELDS = (
     "full_name",
@@ -86,7 +87,7 @@ def submit(
     is recorded. Completeness is the only check here — field correctness is the
     agent's job (V2 read-back), not the mock's.
     """
-    values = {
+    values: dict[str, str | None] = {
         "full_name": full_name,
         "email": email,
         "phone": phone,
@@ -95,10 +96,10 @@ def submit(
         "work_authorization": work_authorization,
         "why_this_role": why_this_role,
     }
+    # whitespace-only counts as empty — browsers can submit "   " or an empty filename
+    values = {name: (value.strip() if isinstance(value, str) else value) for name, value in values.items()}
     missing = [name for name in REQUIRED_FIELDS if not values[name]]
     if missing:
         return JSONResponse(status_code=422, content={"status": "rejected", "missing": missing})
-    if not hasattr(app.state, "submissions"):
-        app.state.submissions = []
     app.state.submissions.append(values)
     return {"status": "received"}
