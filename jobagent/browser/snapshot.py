@@ -40,6 +40,14 @@ _SNAPSHOT_JS = """() => {
     if (el.tagName.toLowerCase() === 'select') {
       field.options = Array.from(el.options).map(o => o.textContent.trim());
     }
+    const fs = el.closest('fieldset');
+    if (fs) {
+      const legend = fs.querySelector(':scope > legend');
+      if (legend) field.legend = legend.innerText.trim();  // question text for grouped controls
+    }
+    if ((el.getAttribute('type') || '').toLowerCase() === 'radio') {
+      field.value = el.value;  // raw option value (real forms: value="1", label "Yes")
+    }
     fields.push(field);
   }
   const buttons = Array.from(

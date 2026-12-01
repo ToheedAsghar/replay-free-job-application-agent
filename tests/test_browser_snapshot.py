@@ -116,3 +116,37 @@ def test_snapshot_captures_implicit_wrapped_labels(session) -> None:
     snap = take_snapshot(session.page)
     fields = {f["id"]: f for f in snap["fields"]}
     assert fields["phone"]["label"] == "Phone number"
+
+
+def test_snapshot_captures_fieldset_legend_for_grouped_fields(tmp_path: Path) -> None:
+    """Radio groups in a fieldset must expose the question text (legend), not just Yes/No labels."""
+    page_html = """<!doctype html>
+<html><body>
+<form>
+  <fieldset>
+    <legend>Are you authorized to work in the United States?</legend>
+    <label><input type="radio" name="work_authorization" value="Yes" required> Yes</label>
+    <label><input type="radio" name="work_authorization" value="No"> No</label>
+  </fieldset>
+</form>
+</body></html>
+"""
+    (tmp_path / "index.html").write_text(page_html, encoding="utf-8")
+    handler = partial(SimpleHTTPRequestHandler, directory=str(tmp_path))
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    session = BrowserSession(expected_domain="127.0.0.1")
+    session.start()
+    try:
+        session.goto(f"http://127.0.0.1:{server.server_address[1]}/index.html")
+        snap = session.snapshot()
+    finally:
+        session.close()
+        server.shutdown()
+    radios = [f for f in snap["fields"] if f.get("name") == "work_authorization"]
+    assert len(radios) == 2
+    assert all(f.get("legend") == "Are you authorized to work in the United States?" for f in radios)
+    # the option labels stay available too
+    assert {f["label"] for f in radios} == {"Yes", "No"}
+    # raw option values are exposed so the agent can map label → value (real forms use value="1")
+    assert {f.get("value") for f in radios} == {"Yes", "No"}

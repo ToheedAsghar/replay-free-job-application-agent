@@ -28,7 +28,7 @@ Context: tasks/plan.md · PRs 1–3 merged · one branch + one PR per task · us
 
 ## Phase C — Baseline A and exit check
 
-- [ ] **Task 6: add-baseline-agent-a** — `agent_a.py` AI-per-step wired to shared success gate + meter; fill-only on real domains; fill-after-resume-upload + read-back; run prints measured tokens/cost
+- [x] **Task 6: add-baseline-agent-a** — `agent_a.py` AI-per-step wired to shared success gate + meter; fill-only on real domains; fill-after-resume-upload + read-back; run prints measured tokens/cost
   - Deps: Tasks 1–4 · Scope: M
 
 ### Checkpoint C — Phase 1 exit check (user present)
