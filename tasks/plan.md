@@ -89,7 +89,7 @@ PRs 1–3 of 8 are merged: `specs/validation.md` (V1–V4 + V8), pinned deps + `
     - [x] On a real domain, Submit is **never** clicked (hard Submit block enforced); resume-upload quirk handled: other fields filled **after** upload finishes, then **every field read back**
     - [x] Run output prints tokens + cost measured from the meter (JSONL row count == number of LLM calls)
     - [x] Exit-check procedure scripted/documented: mock fill + one seeded-random real Greenhouse job, fill-only
-    - [ ] Question text visible to the matcher on the mock form: the work-auth question lives in `<fieldset><legend>`, which `snapshot.py` (Task 3) does not capture — extend the snapshot (or map radio `name` → question text) before relying on the matcher there
+    - [x] Question text visible to the matcher on the mock form: the work-auth question lives in `<fieldset><legend>`, which `snapshot.py` (Task 3) does not capture — extend the snapshot (or map radio `name` → question text) before relying on the matcher there
   - *Verification:* `pytest tests/test_baseline_a.py` (mock, with SDK mocked); full `make lint` + `make test`; **manual exit-check run** for the Phase 1 gate
   - *Files:* `jobagent/baseline/{__init__,agent_a}.py`; `tests/test_baseline_a.py`; `PHASES.md` (exit-check log)
   - *Scope:* M (3–4 files)
