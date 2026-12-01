@@ -1,0 +1,122 @@
+# Edge cases
+
+Starting list from `docs/plan.md` (Phases intro). **Keep this file current as we go** — every
+entry marked **handled** / **tested** / **known limitation**, with a one-line pointer to the test
+or mechanism. Nothing is marked handled or tested without a real pointer; gaps stay honest.
+
+**Status legend**
+
+- **handled** — mechanism implemented in `jobagent/` (may not yet have a dedicated test)
+- **tested** — covered by a passing test in `tests/` (test named below)
+- **known limitation** — not covered yet; an honest gap, not an aspiration
+
+Table qualifier **(unit guard)** — covered by unit tests of the V2/V4 validation primitives; the
+end-to-end procedure belongs to a later task (entries 3 and 10 say which).
+
+Last updated: 2026-12-01 (after Task 4 — Tasks 1–4 merged).
+
+## Status at a glance
+
+| # | Edge case | Status |
+|---|-----------|--------|
+| 1 | Custom dropdowns | known limitation |
+| 2 | Searchable dropdowns | known limitation |
+| 3 | Resume upload + auto-fill overwrite | tested (unit guard) |
+| 4 | Iframes | known limitation |
+| 5 | Shadow DOM | known limitation |
+| 6 | Conditional fields | known limitation |
+| 7 | Captcha | known limitation |
+| 8 | Apply opening a new tab | known limitation |
+| 9 | Selector matching two elements | known limitation |
+| 10 | Healed target being the wrong field | tested (unit guard) |
+
+## Entries
+
+### 1. Custom dropdowns — known limitation
+
+Greenhouse-style non-native listboxes are not driven yet. Pointer: Phase 2 delivers value →
+option mapping **by meaning** with guard words (`docs/plan.md`, "Value → option mapping";
+rules land in `specs/validation.md` V5–V7); snapshot records native `<select>` options only
+(`jobagent/browser/snapshot.py`).
+
+### 2. Searchable dropdowns — known limitation
+
+Type-to-filter comboboxes need input + wait-for-filter + option pick — not implemented.
+Pointer: same Phase 2 matcher/mapping work as entry 1; no test yet.
+
+### 3. Resume upload + auto-fill overwrite — tested
+
+Uploads can trigger page auto-fill that overwrites earlier values; V2 read-back after every
+action detects the overwrite and feeds V4's one-retry ladder. Pointer:
+`tests/test_validation_verify.py::test_v2_upload_readback_filename_present`,
+`::test_v2_upload_readback_handles_fakepath_and_widget_labels` (fakepath + widget-label forms);
+overwrite failure mode stated in `specs/validation.md` V2. The fill-order procedure (fill the
+other fields **after** the upload finishes, then read every field back) is an acceptance
+criterion of Task 6 (`tasks/plan.md`).
+
+### 4. Iframes — known limitation
+
+Snapshot JS runs in the top document only — fields inside an iframe are invisible to it.
+Pointer: no frame handling in `jobagent/browser/session.py` or `snapshot.py`. Scoped honest:
+Greenhouse/Lever application forms are top-level documents (`docs/plan.md`, risk table); if an
+iframe field is ever required, V3's required-count will not see it and the run reports the gap.
+
+### 5. Shadow DOM — known limitation
+
+Snapshot JS does not pierce shadow roots; fields inside shadow DOM are invisible to it.
+Pointer: `jobagent/browser/snapshot.py` uses plain `document.querySelectorAll` — no test.
+
+### 6. Conditional fields — known limitation
+
+Fields that appear only after answering a question are not specially handled yet. Mitigation
+planned: take a fresh snapshot every step (the agent loop — Task 6 / Phase 2 replay), so newly
+revealed fields enter the next snapshot; V3 then recounts remaining required fields from it
+(`tests/test_validation_verify.py::test_v3_continue_while_required_fields_remain`). No
+dedicated conditional-reveal test yet.
+
+### 7. Captcha — known limitation
+
+Never solved, never attempted — out of scope and a hard non-goal. If one blocks a real form,
+the run stops for a human (exit check is user-present, `tasks/plan.md` Checkpoint C). No
+automated detection test yet.
+
+### 8. Apply opening a new tab — known limitation
+
+`BrowserSession` tracks a single page; popups/new tabs are not adopted or checked.
+Pointer: `jobagent/browser/session.py` (`self._page` only — no `expect_page`/popup handler);
+the V8 domain check runs against that one page, so an off-domain tab would go unnoticed. No
+test.
+
+### 9. Selector matching two elements — known limitation
+
+Current behavior is deterministic but not correct-by-construction: `click()` takes
+`.first` (`jobagent/browser/session.py`), so a selector matching two elements clicks the first.
+Mitigation: wrong-target **fills** are caught by V2 read-back
+(`tests/test_validation_verify.py::test_v2_text_readback_mismatch_fails`); Phase 2's ranked
+selector bundles (role+label → name → css → xpath → text, `docs/plan.md`) are the real fix. No
+dedicated two-match test yet.
+
+### 10. Healed target being the wrong field — tested
+
+If a (Phase 2) healed selector points at the wrong field, the value lands in the wrong place —
+the guard that catches it is **V2 read-back** (`verify_readback`): it fails on any
+intended-vs-actual mismatch, whichever mechanism chose the selector, so a wrong heal can never
+silently pass. Pointer: `tests/test_validation_verify.py::test_v2_text_readback_mismatch_fails`.
+Related but **separate**: **V4** is the one-retry ladder for *AI-driven* failures (Phase 1) — a
+read-back mismatch attributable to an AI response/action gets exactly one retry with error
+feedback, then field-fail
+(`tests/test_validation_retry.py::test_v4_exactly_one_retry_carries_the_error_feedback`,
+`::test_v4_field_fail_after_the_single_retry`). The Phase 2 self-healing ladder is its own
+single-call mechanism for replay failures — no generic retry, not V4
+(`docs/plan.md` "Self-healing ladder"; `specs/validation.md` V4 failure-mode note). The ladder
+itself lands Phase 2; read-back is the guard that exists and is tested now.
+
+## Known limitations (explicit)
+
+Entries **1, 2, 4, 5, 6, 7, 8, 9** are known limitations as of 2026-12-01: custom dropdowns,
+searchable dropdowns, iframes, shadow DOM, conditional fields, captcha, new-tab applies, and
+two-element selector matches are not covered yet. Entries **3** (resume upload + auto-fill
+overwrite) and **10** (healed wrong target) are **tested (unit guard)** — V2 read-back is the
+guard in both; V4 is the separate Phase 1 AI-answer retry (see entries). This section
+must shrink — or each entry must gain a real pointer — as later tasks land; do not upgrade a
+status without a test or mechanism to cite.
