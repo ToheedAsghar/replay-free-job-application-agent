@@ -48,12 +48,12 @@ PRs 1–3 of 8 are merged: `specs/validation.md` (V1–V4 + V8), pinned deps + `
 
 ### Phase B — Browser, mock, docs
 
-- [ ] **Task 3: `add-browser-session`** — `jobagent/browser/session.py` (Playwright headless chromium, screenshots, waits, **hard Submit block** on real domains, **domain check** (V8), break-injection hook) + `snapshot.py` (form-scoped a11y snapshot → compact JSON, NOT full page), tests.
+- [x] **Task 3: `add-browser-session`** — `jobagent/browser/session.py` (Playwright headless chromium, screenshots, waits, **hard Submit block** on real domains, **domain check** (V8), break-injection hook) + `snapshot.py` (form-scoped a11y snapshot → compact JSON, NOT full page), tests.
   - *Acceptance criteria:*
-    - [ ] Submit-like click on a real domain **fails**; the same click on the mock/local domain is allowed (flag-controlled)
-    - [ ] Domain check: navigation off the expected ATS domain stops the session with a report
-    - [ ] Snapshot is form-scoped compact JSON (asserts it does not include full-page boilerplate — this is where tokens go)
-    - [ ] `playwright install chromium` documented in the PR; session works headless
+    - [x] Submit-like click on a real domain **fails**; the same click on the mock/local domain is allowed (flag-controlled)
+    - [x] Domain check: navigation off the expected ATS domain stops the session with a report
+    - [x] Snapshot is form-scoped compact JSON (asserts it does not include full-page boilerplate — this is where tokens go)
+    - [x] `playwright install chromium` documented in the PR; session works headless
   - *Verification:* `pytest tests/test_browser_*.py` (Playwright sync API against a local `data:`/file page — no real sites in tests); full `make lint` + `make test`
   - *Dependencies:* Task 2 (calls V8 domain check / stop-report contract)
   - *Files:* `jobagent/browser/{__init__,session,snapshot}.py`; `tests/test_browser_{session,snapshot}.py`
