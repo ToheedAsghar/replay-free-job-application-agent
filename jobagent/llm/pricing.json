@@ -1,0 +1,10 @@
+{
+  "gpt-4o-mini": {
+    "input_per_1m": 0.15,
+    "output_per_1m": 0.6
+  },
+  "gpt-4o": {
+    "input_per_1m": 2.5,
+    "output_per_1m": 10.0
+  }
+}

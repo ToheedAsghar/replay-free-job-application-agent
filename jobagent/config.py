@@ -60,6 +60,11 @@ def resolve_path(relative: str | Path) -> Path:
     return path if path.is_absolute() else REPO_ROOT / path
 
 
+def load_pricing(path: Path = PRICING_PATH) -> dict:
+    """Load jobagent/llm/pricing.json — published $ per 1M tokens (input/output) per model."""
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
 def load_profile(path: Path = PROFILE_PATH) -> dict:
     """Load test_data/profile.json — the single source of all answers (standard, facts, sensitive, templates)."""
     return json.loads(path.read_text(encoding="utf-8"))
