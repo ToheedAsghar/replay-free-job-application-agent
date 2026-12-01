@@ -28,7 +28,7 @@ def test_standard_section_has_required_fields_and_existing_resume() -> None:
     standard = config.load_profile()["standard"]
     for key in ("full_name", "email", "phone", "city", "resume_path"):
         assert standard[key], f"standard.{key} must be set"
-    resume = config.REPO_ROOT / standard["resume_path"]
+    resume = config.resolve_path(standard["resume_path"])
     assert resume.is_file(), f"resume_path must point to an existing file: {resume}"
 
 

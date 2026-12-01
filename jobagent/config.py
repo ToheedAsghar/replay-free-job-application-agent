@@ -12,8 +12,18 @@ PRICING_PATH = REPO_ROOT / "jobagent" / "llm" / "pricing.json"
 ENV_PATH = REPO_ROOT / ".env"
 
 
+def _strip_matching_quotes(value: str) -> str:
+    """Remove one pair of matching outer quotes (double or single); leave unmatched quotes alone."""
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in {'"', "'"}:
+        return value[1:-1]
+    return value
+
+
 def parse_env_file(path: Path) -> dict[str, str]:
-    """Parse a simple KEY=VALUE .env file; blank lines and # comments are ignored."""
+    """Parse a simple KEY=VALUE .env file; blank lines and # comments are ignored.
+
+    Matching outer quotes around the value are stripped (OPENAI_API_KEY="sk-..." → sk-...).
+    """
     values: dict[str, str] = {}
     if not path.exists():
         return values
@@ -22,7 +32,7 @@ def parse_env_file(path: Path) -> dict[str, str]:
         if not line or line.startswith("#") or "=" not in line:
             continue
         key, _, value = line.partition("=")
-        values[key.strip()] = value.strip()
+        values[key.strip()] = _strip_matching_quotes(value.strip())
     return values
 
 
@@ -38,6 +48,16 @@ def get_api_key() -> str:
     if key:
         return key
     raise RuntimeError("OPENAI_API_KEY not set: export it or put it in .env (see .env.example)")
+
+
+def resolve_path(relative: str | Path) -> Path:
+    """Resolve a repo-relative path (e.g. profile.standard.resume_path) against REPO_ROOT.
+
+    Absolute paths are returned unchanged. Use this for any path coming from the
+    profile so callers behave the same regardless of their working directory.
+    """
+    path = Path(relative)
+    return path if path.is_absolute() else REPO_ROOT / path
 
 
 def load_profile(path: Path = PROFILE_PATH) -> dict:
