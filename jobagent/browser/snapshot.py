@@ -40,6 +40,11 @@ _SNAPSHOT_JS = """() => {
     if (el.tagName.toLowerCase() === 'select') {
       field.options = Array.from(el.options).map(o => o.textContent.trim());
     }
+    const fs = el.closest('fieldset');
+    if (fs) {
+      const legend = fs.querySelector(':scope > legend');
+      if (legend) field.legend = legend.innerText.trim();  // question text for grouped controls
+    }
     fields.push(field);
   }
   const buttons = Array.from(
