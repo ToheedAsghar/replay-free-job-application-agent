@@ -19,12 +19,12 @@ PRs 1–3 of 8 are merged: `specs/validation.md` (V1–V4 + V8), pinned deps + `
 
 ### Phase A — Metering and validation (the never-cut core)
 
-- [ ] **Task 1: `add-token-meter`** — `jobagent/llm/client.py` + `meter.py` + `pricing.json` (+ `config.load_pricing()`), tests.
+- [x] **Task 1: `add-token-meter`** — `jobagent/llm/client.py` + `meter.py` + `pricing.json` (+ `config.load_pricing()`), tests.
   - *Acceptance criteria:*
-    - [ ] `jobagent/llm/pricing.json` exists with input/output $ per 1M tokens for `gpt-4o-mini` and `gpt-4o` (published prices)
-    - [ ] `meter.record(...)` appends exactly one JSONL row per call with all 8 fields; `cost_usd` math verified against pricing (known token counts → exact $)
-    - [ ] `client.complete(run_id, purpose, model, ...)` wraps the OpenAI SDK and always records through the meter — including when the call fails (failure rows carry an error marker)
-    - [ ] Missing model in pricing raises a clear error; `.env` key is read via existing `config.get_api_key()`; no real network in tests
+    - [x] `jobagent/llm/pricing.json` exists with input/output $ per 1M tokens for `gpt-4o-mini` and `gpt-4o` (published prices)
+    - [x] `meter.record(...)` appends exactly one JSONL row per call with all 8 fields; `cost_usd` math verified against pricing (known token counts → exact $)
+    - [x] `client.complete(run_id, purpose, model, ...)` wraps the OpenAI SDK and always records through the meter — including when the call fails (failure rows carry an error marker)
+    - [x] Missing model in pricing raises a clear error; `.env` key is read via existing `config.get_api_key()`; no real network in tests
   - *Verification:* `pytest tests/test_meter.py tests/test_client.py`; full `make lint` + `make test`
   - *Dependencies:* PR 2 (done) — `config.py`
   - *Files:* `jobagent/llm/__init__.py`, `client.py`, `meter.py`, `pricing.json`; `jobagent/config.py` (+`load_pricing`); `tests/test_meter.py`, `tests/test_client.py`

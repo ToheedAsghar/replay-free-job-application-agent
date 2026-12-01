@@ -62,7 +62,63 @@ def test_complete_failure_records_error_row_and_raises(tmp_path: Path) -> None:
 def test_construction_without_api_key_is_lazy(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     monkeypatch.setattr(config, "ENV_PATH", tmp_path / ".env")
-    sdk = MagicMock()
     meter = Meter(path=tmp_path / "tokens.jsonl", pricing=TEST_PRICING)
-    client = LLMClient(meter=meter, run_id="run-1", sdk=sdk)  # must not raise
+    client = LLMClient(meter=meter, run_id="run-1")  # no sdk injected — must not touch the key
     assert client is not None
+    assert client._sdk is None
+
+
+def test_unpriced_model_rejected_before_any_sdk_call(tmp_path: Path) -> None:
+    client, sdk = make_client(tmp_path)
+    with pytest.raises(ValueError, match="mystery-model"):
+        client.complete(purpose="step-decision", model="mystery-model", messages=[])
+    sdk.chat.completions.create.assert_not_called()
+    assert not (tmp_path / "tokens.jsonl").exists()  # nothing spent, nothing to meter
+
+
+def test_streaming_rejected_before_any_sdk_call(tmp_path: Path) -> None:
+    client, sdk = make_client(tmp_path)
+    with pytest.raises(ValueError, match="stream"):
+        client.complete(purpose="step-decision", model="gpt-4o-mini", messages=[], stream=True)
+    sdk.chat.completions.create.assert_not_called()
+
+
+def test_null_usage_is_metered_as_zero_tokens(tmp_path: Path) -> None:
+    client, sdk = make_client(tmp_path)
+    sdk.chat.completions.create.return_value = MagicMock(
+        usage=None,
+        choices=[MagicMock(message=MagicMock(content="ok"))],
+    )
+    result = client.complete(purpose="step-decision", model="gpt-4o-mini", messages=[])
+    assert result == "ok"
+    row = json.loads((tmp_path / "tokens.jsonl").read_text().splitlines()[0])
+    assert row["prompt_tokens"] == 0
+    assert row["completion_tokens"] == 0
+    assert row["error"] is None
+
+
+def test_model_messages_and_kwargs_are_forwarded(tmp_path: Path) -> None:
+    client, sdk = make_client(tmp_path)
+    messages = [{"role": "user", "content": "next?"}]
+    client.complete(
+        purpose="step-decision",
+        model="gpt-4o-mini",
+        messages=messages,
+        temperature=0,
+        response_format={"type": "json_object"},
+    )
+    sdk.chat.completions.create.assert_called_once_with(
+        model="gpt-4o-mini",
+        messages=messages,
+        temperature=0,
+        response_format={"type": "json_object"},
+    )
+
+
+def test_none_content_returns_empty_string(tmp_path: Path) -> None:
+    client, sdk = make_client(tmp_path)
+    sdk.chat.completions.create.return_value = MagicMock(
+        usage=MagicMock(prompt_tokens=10, completion_tokens=0),
+        choices=[MagicMock(message=MagicMock(content=None))],
+    )
+    assert client.complete(purpose="step-decision", model="gpt-4o-mini", messages=[]) == ""

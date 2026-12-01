@@ -4,7 +4,7 @@ Context: tasks/plan.md · PRs 1–3 merged · one branch + one PR per task · us
 
 ## Phase A — Metering and validation (never-cut core)
 
-- [ ] **Task 1: add-token-meter** — `jobagent/llm/client.py` + `meter.py` + `pricing.json` + `config.load_pricing()`; tests for cost math, JSONL row shape, failure rows, missing-model error (SDK mocked, no network)
+- [x] **Task 1: add-token-meter** — `jobagent/llm/client.py` + `meter.py` + `pricing.json` + `config.load_pricing()`; tests for cost math, JSONL row shape, failure rows, missing-model error (SDK mocked, no network)
   - Deps: none (PR 2 done) · Scope: M · AC + verification: tasks/plan.md
 - [ ] **Task 2: implement-validation-rules** — V1 `ai_output.py` → V2/V3/shared success gate `verify.py` → V4 + V8 caps `retry.py`; tests cite `specs/validation.md` rule IDs; 3 commits, 1 PR
   - Deps: Task 1 (V8 $/token caps) · Scope: L

@@ -64,14 +64,15 @@ class Meter:
         totals = {"calls": 0, "prompt_tokens": 0, "completion_tokens": 0, "cost_usd": 0.0}
         if not self.path.exists():
             return totals
-        for line in self.path.read_text(encoding="utf-8").splitlines():
-            if not line.strip():
-                continue
-            row = json.loads(line)
-            if row["run_id"] != run_id:
-                continue
-            totals["calls"] += 1
-            totals["prompt_tokens"] += row["prompt_tokens"]
-            totals["completion_tokens"] += row["completion_tokens"]
-            totals["cost_usd"] += row["cost_usd"]
+        with self.path.open(encoding="utf-8") as fh:
+            for line in fh:
+                if not line.strip():
+                    continue
+                row = json.loads(line)
+                if row["run_id"] != run_id:
+                    continue
+                totals["calls"] += 1
+                totals["prompt_tokens"] += row["prompt_tokens"]
+                totals["completion_tokens"] += row["completion_tokens"]
+                totals["cost_usd"] += row["cost_usd"]
         return totals
