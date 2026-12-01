@@ -59,11 +59,11 @@ PRs 1–3 of 8 are merged: `specs/validation.md` (V1–V4 + V8), pinned deps + `
   - *Files:* `jobagent/browser/{__init__,session,snapshot}.py`; `tests/test_browser_{session,snapshot}.py`
   - *Scope:* M (4 files)
 
-- [ ] **Task 4: `add-mock-ats`** — `mock_ats/` minimal FastAPI variant A: Greenhouse-like form (standard fields + resume upload + custom question) with the **full-submit path** (the only place Submit is ever clicked).
+- [x] **Task 4: `add-mock-ats`** — `mock_ats/` minimal FastAPI variant A: Greenhouse-like form (standard fields + resume upload + custom question) with the **full-submit path** (the only place Submit is ever clicked).
   - *Acceptance criteria:*
-    - [ ] `uvicorn mock_ats.app:app` serves a fillable form; POST on submit returns/records `received` (the mock success-gate signal)
-    - [ ] FastAPI `TestClient` tests: form renders, field types present, submit POST accepted
-    - [ ] README-level run instructions in the PR description (no README rewrite yet — Phase 4)
+    - [x] `uvicorn mock_ats.app:app` serves a fillable form; POST on submit returns/records `received` (the mock success-gate signal)
+    - [x] FastAPI `TestClient` tests: form renders, field types present, submit POST accepted
+    - [x] README-level run instructions in the PR description (no README rewrite yet — Phase 4)
   - *Verification:* `pytest tests/test_mock_ats.py`; full `make lint` + `make test`
   - *Dependencies:* None (parallelizable with Tasks 2–3; kept serial per PR-approval workflow)
   - *Files:* `mock_ats/{__init__,app}.py` + templates or inline HTML; `tests/test_mock_ats.py`
@@ -89,6 +89,7 @@ PRs 1–3 of 8 are merged: `specs/validation.md` (V1–V4 + V8), pinned deps + `
     - [ ] On a real domain, Submit is **never** clicked (hard Submit block enforced); resume-upload quirk handled: other fields filled **after** upload finishes, then **every field read back**
     - [ ] Run output prints tokens + cost measured from the meter (JSONL row count == number of LLM calls)
     - [ ] Exit-check procedure scripted/documented: mock fill + one seeded-random real Greenhouse job, fill-only
+    - [ ] Question text visible to the matcher on the mock form: the work-auth question lives in `<fieldset><legend>`, which `snapshot.py` (Task 3) does not capture — extend the snapshot (or map radio `name` → question text) before relying on the matcher there
   - *Verification:* `pytest tests/test_baseline_a.py` (mock, with SDK mocked); full `make lint` + `make test`; **manual exit-check run** for the Phase 1 gate
   - *Files:* `jobagent/baseline/{__init__,agent_a}.py`; `tests/test_baseline_a.py`; `PHASES.md` (exit-check log)
   - *Scope:* M (3–4 files)
