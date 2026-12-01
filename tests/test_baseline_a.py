@@ -18,10 +18,11 @@ import pytest
 import uvicorn
 
 from jobagent import config
-from jobagent.baseline.agent_a import BaselineA
+from jobagent.baseline.agent_a import BaselineA, _resolve_radio_value, _selector_for
 from jobagent.browser.session import BrowserSession
 from jobagent.llm.client import LLMClient
 from jobagent.llm.meter import Meter
+from jobagent.validation.retry import RunLimits
 from mock_ats.app import app as mock_app
 
 TEST_PRICING = {"gpt-4o-mini": {"input_per_1m": 0.15, "output_per_1m": 0.60}}
@@ -105,8 +106,8 @@ def fill_only_url(tmp_path: Path):
     server.shutdown()
 
 
-def _agent(client: LLMClient, session: BrowserSession, run_id: str) -> BaselineA:
-    return BaselineA(client=client, session=session, profile=config.load_profile(), run_id=run_id)
+def _agent(client: LLMClient, session: BrowserSession, run_id: str, *, limits: RunLimits | None = None) -> BaselineA:
+    return BaselineA(client=client, session=session, profile=config.load_profile(), run_id=run_id, limits=limits)
 
 
 def test_baseline_a_fills_mock_form_receives_post_and_meters_every_call(tmp_path: Path, mock_url: str) -> None:
@@ -179,3 +180,386 @@ def test_baseline_a_real_mode_submit_is_blocked_and_gate_passes_fill_only(tmp_pa
     assert gate.ok, gate.failed_checks
     assert gate.failed_checks == ()
     assert sdk.chat.completions.create.call_count == 3
+
+
+# ── review fixes: final-check correctness, click routing, run-loop state ──
+
+
+def _bare_agent() -> BaselineA:
+    return BaselineA(client=MagicMock(), session=MagicMock(), profile=config.load_profile())
+
+
+def test_selector_for_uses_escaped_attribute_form() -> None:
+    # raw #{id} breaks on quotes/special chars — attribute selectors do not
+    assert _selector_for({"id": 'weird"id', "name": ""}) == '[id="weird\\"id"]'
+    assert _selector_for({"id": "", "name": "a b"}) == '[name="a b"]'
+    assert _selector_for({"id": "plain", "name": "n"}) == '[id="plain"]'
+
+
+def test_resolve_radio_value_matches_value_or_label() -> None:
+    entry = {"values": ["1", "0"], "labels": ["Yes", "No"]}
+    assert _resolve_radio_value(entry, "1") == "1"  # raw value
+    assert _resolve_radio_value(entry, "Yes") == "1"  # label → value (real forms use value="1")
+    with pytest.raises(ValueError, match="not in options"):
+        _resolve_radio_value(entry, "Maybe")
+
+
+def test_expected_checkbox_and_non_resume_file_inputs() -> None:
+    agent = _bare_agent()
+    assert agent._expected("I agree", {"kind": "checkbox"}) == "checked"
+    # only the resume file expects the resume; other file inputs are presence-only
+    assert agent._expected("Resume", {"kind": "file"}) == "resume.pdf"
+    assert agent._expected("Cover letter", {"kind": "file"}) is None
+    # non-fact radio groups have no profile answer (presence-only, not "None")
+    assert agent._expected("Custom question", {"kind": "radio", "name": "relocation"}) is None
+    assert agent._expected("work_authorization", {"kind": "radio", "name": "work_authorization"}) == "Yes"
+
+
+NON_FACT_PAGE = """<!doctype html>
+<html><body>
+<form>
+  <label for="full_name">Full name</label><input id="full_name" name="full_name" required>
+  <label for="email">Email</label><input id="email" name="email" required>
+  <fieldset>
+    <legend>Are you willing to relocate?</legend>
+    <label><input type="radio" name="relocation" value="1" required> Yes</label>
+    <label><input type="radio" name="relocation" value="0"> No</label>
+  </fieldset>
+  <label><input id="terms" name="terms" type="checkbox" required> I agree to the terms</label>
+  <button type="submit">Submit application</button>
+</form>
+</body></html>
+"""
+
+NON_SUBMIT_PAGE = """<!doctype html>
+<html><body>
+<form>
+  <label for="full_name">Full name</label><input id="full_name" name="full_name" required>
+  <button type="button" id="save">Save draft</button>
+  <button type="submit">Submit application</button>
+</form>
+</body></html>
+"""
+
+
+@pytest.fixture
+def non_fact_url(tmp_path: Path):
+    (tmp_path / "index.html").write_text(NON_FACT_PAGE, encoding="utf-8")
+    handler = partial(SimpleHTTPRequestHandler, directory=str(tmp_path))
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{server.server_address[1]}/index.html"
+    server.shutdown()
+
+
+@pytest.fixture
+def non_submit_url(tmp_path: Path):
+    (tmp_path / "index.html").write_text(NON_SUBMIT_PAGE, encoding="utf-8")
+    handler = partial(SimpleHTTPRequestHandler, directory=str(tmp_path))
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{server.server_address[1]}/index.html"
+    server.shutdown()
+
+
+def test_baseline_a_non_fact_radio_and_required_checkbox_pass_final_check(tmp_path: Path, non_fact_url: str) -> None:
+    run_id = "real-non-fact"
+    script = [
+        json.dumps({"action": "fill_text", "field": "Full name", "value": "Jordan Example"}),
+        json.dumps({"action": "fill_text", "field": "Email", "value": "jordan.example@example.com"}),
+        # raw option value (real Greenhouse-style value="1"), label is "Yes"
+        json.dumps({"action": "check", "field": "Are you willing to relocate?", "value": "1"}),
+        json.dumps({"action": "check", "field": "I agree to the terms"}),
+        json.dumps({"action": "click", "field": "Submit application"}),
+    ]
+    client, _ = _script_client(tmp_path, run_id, script)
+    with BrowserSession(expected_domain="127.0.0.1", allow_submit=False) as session:
+        gate = _agent(client, session, run_id).run(non_fact_url)
+    assert gate.ok, gate.failed_checks
+
+
+def test_baseline_a_radio_label_is_translated_to_option_value(tmp_path: Path, non_fact_url: str) -> None:
+    run_id = "real-radio-label"
+    script = [
+        json.dumps({"action": "fill_text", "field": "Full name", "value": "Jordan Example"}),
+        json.dumps({"action": "fill_text", "field": "Email", "value": "jordan.example@example.com"}),
+        json.dumps({"action": "check", "field": "Are you willing to relocate?", "value": "Yes"}),  # label
+        json.dumps({"action": "check", "field": "I agree to the terms"}),
+        json.dumps({"action": "click", "field": "Submit application"}),
+    ]
+    client, _ = _script_client(tmp_path, run_id, script)
+    with BrowserSession(expected_domain="127.0.0.1", allow_submit=False) as session:
+        gate = _agent(client, session, run_id).run(non_fact_url)
+    assert gate.ok, gate.failed_checks
+
+
+def test_baseline_a_unchecked_required_checkbox_fails_the_gate(tmp_path: Path, non_fact_url: str) -> None:
+    run_id = "real-unchecked"
+    script = [
+        json.dumps({"action": "fill_text", "field": "Full name", "value": "Jordan Example"}),
+        json.dumps({"action": "fill_text", "field": "Email", "value": "jordan.example@example.com"}),
+        json.dumps({"action": "check", "field": "Are you willing to relocate?", "value": "1"}),
+        json.dumps({"action": "check", "field": "I agree to the terms"}),
+        json.dumps({"action": "uncheck", "field": "I agree to the terms"}),  # required box ends unchecked
+        json.dumps({"action": "click", "field": "Submit application"}),
+    ]
+    client, _ = _script_client(tmp_path, run_id, script)
+    with BrowserSession(expected_domain="127.0.0.1", allow_submit=False) as session:
+        gate = _agent(client, session, run_id).run(non_fact_url)
+    assert not gate.ok
+    assert "required_fields_correct" in gate.failed_checks
+
+
+def test_baseline_a_non_submit_button_click_does_not_end_the_run(tmp_path: Path, non_submit_url: str) -> None:
+    run_id = "real-save-draft"
+    script = [
+        json.dumps({"action": "fill_text", "field": "Full name", "value": "Jordan Example"}),
+        json.dumps({"action": "click", "field": "Save draft"}),  # must NOT count as Submit
+        json.dumps({"action": "click", "field": "Submit application"}),
+    ]
+    client, sdk = _script_client(tmp_path, run_id, script)
+    with BrowserSession(expected_domain="127.0.0.1", allow_submit=False) as session:
+        gate = _agent(client, session, run_id).run(non_submit_url)
+    assert gate.ok, gate.failed_checks
+    assert sdk.chat.completions.create.call_count == 3
+
+
+def test_baseline_a_wrong_value_on_last_step_still_fails_the_gate(tmp_path: Path, mock_url: str) -> None:
+    run_id = "mock-stale-verify"
+    script = [
+        json.dumps({"action": "fill_text", "field": "Full name", "value": "Jordan Example"}),
+        json.dumps({"action": "fill_text", "field": "Email", "value": "jordan.example@example.com"}),
+        json.dumps({"action": "fill_text", "field": "Phone", "value": "(555) 123-4567"}),
+        json.dumps({"action": "fill_text", "field": "City", "value": "Springfield"}),
+        json.dumps(
+            {"action": "upload_file", "field": "Resume", "value": str(config.resolve_path("test_data/resume.pdf"))}
+        ),
+        json.dumps({"action": "check", "field": FULL_NAME, "value": "Yes"}),
+        json.dumps({"action": "fill_text", "field": "Why do you want to work here?", "value": "Because."}),
+        # 8th and final step (max_steps=8): clobbers a verified field instead of clicking
+        json.dumps({"action": "fill_text", "field": "City", "value": "Wrongtown"}),
+    ]
+    client, _ = _script_client(tmp_path, run_id, script)
+    with BrowserSession(expected_domain="127.0.0.1", allow_submit=True) as session:
+        agent = _agent(client, session, run_id)
+        agent.max_steps = 8
+        gate = agent.run(mock_url)
+    assert "required_fields_correct" in gate.failed_checks
+
+
+def test_baseline_a_permanent_v4_failure_stops_prompting_that_field(tmp_path: Path, fill_only_url: str) -> None:
+    run_id = "real-v4-exhausted"
+    bad = json.dumps({"action": "explode", "field": "Full name", "value": "x"})
+    script = [
+        bad,  # V4 attempt 1
+        bad,  # V4 attempt 2 → field-fail, permanently failed for this run
+        json.dumps({"action": "fill_text", "field": "Email", "value": "jordan.example@example.com"}),
+        json.dumps({"action": "click", "field": "Submit application"}),  # must never be reached
+    ]
+    client, sdk = _script_client(tmp_path, run_id, script)
+    with BrowserSession(expected_domain="127.0.0.1", allow_submit=False) as session:
+        gate = _agent(client, session, run_id).run(fill_only_url)
+    # 2 failed attempts + 1 fill for the other field, then stop — no fix-hint loop, no submit
+    assert sdk.chat.completions.create.call_count == 3
+    assert not gate.ok
+    assert "required_fields_correct" in gate.failed_checks
+
+
+def test_baseline_a_recovers_from_autofill_overwrite_before_submit(tmp_path: Path, mock_url: str) -> None:
+    """Resume-upload auto-fill overwrite: clobbered field is caught and re-filled before Submit."""
+    run_id = "mock-overwrite"
+    resume = str(config.resolve_path("test_data/resume.pdf"))
+    script = [
+        json.dumps({"action": "fill_text", "field": "City", "value": "Springfield"}),
+        json.dumps({"action": "fill_text", "field": "Full name", "value": "Jordan Example"}),
+        json.dumps({"action": "fill_text", "field": "Email", "value": "jordan.example@example.com"}),
+        json.dumps({"action": "fill_text", "field": "Phone", "value": "(555) 123-4567"}),
+        json.dumps({"action": "upload_file", "field": "Resume", "value": resume}),
+        json.dumps({"action": "check", "field": FULL_NAME, "value": "Yes"}),
+        json.dumps({"action": "fill_text", "field": "Why do you want to work here?", "value": "Because."}),
+        json.dumps({"action": "fill_text", "field": "City", "value": "Springfield"}),  # recovery fill
+        json.dumps({"action": "click", "field": "Submit application"}),
+    ]
+    state = {"session": None, "i": 0}
+
+    def side_effect(**kwargs):
+        idx = state["i"]
+        state["i"] += 1
+        if idx == 1:
+            # simulate the page's auto-fill clobbering City right after it was filled
+            state["session"].page.evaluate('() => { document.querySelector("#city").value = "AUTO-FILLED"; }')
+        return _llm_response(script[idx])
+
+    sdk = MagicMock()
+    sdk.chat.completions.create.side_effect = side_effect
+    meter = Meter(path=tmp_path / "tokens.jsonl", pricing=TEST_PRICING)
+    client = LLMClient(meter=meter, run_id=run_id, sdk=sdk)
+    with BrowserSession(expected_domain="127.0.0.1", allow_submit=True) as session:
+        state["session"] = session
+        gate = _agent(client, session, run_id).run(mock_url)
+    assert gate.ok, gate.failed_checks
+    assert mock_app.state.submissions[0]["city"] == "Springfield"
+    assert sdk.chat.completions.create.call_count == 9
+    assert len((tmp_path / "tokens.jsonl").read_text().splitlines()) == 9
+
+
+# ── review criticals: V8 RunGuard wiring + sensitive-field isolation ──
+
+
+def _limits(session: BrowserSession, **overrides) -> RunLimits:
+    defaults = {
+        "max_tokens_per_run": 1_000_000,
+        "max_usd_per_run": 10.0,
+        "max_actions_per_page": 100,
+        "expected_domain": session.expected_domain,
+    }
+    defaults.update(overrides)
+    return RunLimits(**defaults)
+
+
+def test_baseline_a_token_cap_stops_run_and_reports_which_check(tmp_path: Path, mock_url: str, capsys) -> None:
+    run_id = "v8-token-cap"
+    script = [
+        json.dumps({"action": "fill_text", "field": "Full name", "value": "Jordan Example"}),
+        json.dumps({"action": "fill_text", "field": "Email", "value": "jordan.example@example.com"}),
+    ]
+    client, sdk = _script_client(tmp_path, run_id, script)  # 150 tokens/call → cap of 100 trips on call 2
+    with BrowserSession(expected_domain="127.0.0.1", allow_submit=True) as session:
+        agent = _agent(client, session, run_id, limits=_limits(session, max_tokens_per_run=100))
+        gate = agent.run(mock_url)
+    assert not gate.ok
+    assert any("token cap" in c for c in gate.failed_checks)
+    assert sdk.chat.completions.create.call_count == 1  # stopped before call 2
+    assert "token cap" in capsys.readouterr().out  # the stop report names the check
+
+
+def test_baseline_a_dollar_cap_stops_run_and_reports_which_check(tmp_path: Path, mock_url: str, capsys) -> None:
+    run_id = "v8-dollar-cap"
+    script = [
+        json.dumps({"action": "fill_text", "field": "Full name", "value": "Jordan Example"}),
+        json.dumps({"action": "fill_text", "field": "Email", "value": "jordan.example@example.com"}),
+    ]
+    client, sdk = _script_client(tmp_path, run_id, script)  # first call costs $0.000045 → cap 1e-9 trips on call 2
+    with BrowserSession(expected_domain="127.0.0.1", allow_submit=True) as session:
+        agent = _agent(client, session, run_id, limits=_limits(session, max_usd_per_run=1e-9))
+        gate = agent.run(mock_url)
+    assert not gate.ok
+    assert any("dollar cap" in c for c in gate.failed_checks)
+    assert sdk.chat.completions.create.call_count == 1
+    assert "dollar cap" in capsys.readouterr().out
+
+
+def test_baseline_a_max_actions_per_page_stops_run_and_reports(tmp_path: Path, mock_url: str, capsys) -> None:
+    run_id = "v8-max-actions"
+    script = [
+        json.dumps({"action": "fill_text", "field": "Full name", "value": "Jordan Example"}),
+        json.dumps({"action": "fill_text", "field": "Email", "value": "jordan.example@example.com"}),
+        json.dumps({"action": "fill_text", "field": "Phone", "value": "(555) 123-4567"}),
+        json.dumps({"action": "fill_text", "field": "City", "value": "Springfield"}),
+    ]
+    client, sdk = _script_client(tmp_path, run_id, script)
+    with BrowserSession(expected_domain="127.0.0.1", allow_submit=True) as session:
+        agent = _agent(client, session, run_id, limits=_limits(session, max_actions_per_page=2))
+        gate = agent.run(mock_url)
+    assert not gate.ok
+    assert any("max actions per page" in c for c in gate.failed_checks)
+    assert sdk.chat.completions.create.call_count == 3  # 2 actions executed, 3rd call's action trips the guard
+    assert "max actions per page" in capsys.readouterr().out
+
+
+TWO_PAGE = {
+    # page 1 keeps a required field unfilled when Next is clicked, so V3 stays in
+    # CONTINUE (not UNKNOWN — no submit button here yet) and the LLM may navigate
+    "1.html": """<!doctype html><html><body><form>
+      <label for="full_name">Full name</label><input id="full_name" name="full_name" required>
+      <label for="email">Email</label><input id="email" name="email" required>
+      <button type="button" onclick="location.href='2.html'">Next</button>
+    </form></body></html>""",
+    "2.html": """<!doctype html><html><body><form>
+      <label for="email">Email</label><input id="email" name="email" required>
+      <button type="submit">Submit application</button>
+    </form></body></html>""",
+}
+
+
+@pytest.fixture
+def two_page_url(tmp_path: Path):
+    for name, html in TWO_PAGE.items():
+        (tmp_path / name).write_text(html, encoding="utf-8")
+    handler = partial(SimpleHTTPRequestHandler, directory=str(tmp_path))
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{server.server_address[1]}/1.html"
+    server.shutdown()
+
+
+def test_baseline_a_page_advance_resets_the_action_counter(tmp_path: Path, two_page_url: str) -> None:
+    run_id = "v8-page-advance"
+    script = [
+        json.dumps({"action": "fill_text", "field": "Full name", "value": "Jordan Example"}),
+        json.dumps({"action": "click", "field": "Next"}),  # page 1: actions 1+2
+        json.dumps({"action": "fill_text", "field": "Email", "value": "jordan.example@example.com"}),
+        json.dumps({"action": "click", "field": "Submit application"}),  # page 2: counter must have reset
+    ]
+    client, _ = _script_client(tmp_path, run_id, script)
+    with BrowserSession(expected_domain="127.0.0.1", allow_submit=False) as session:
+        # cap of 2 only survives if PAGE_ADVANCED resets the counter
+        agent = _agent(client, session, run_id, limits=_limits(session, max_actions_per_page=2))
+        gate = agent.run(two_page_url)
+    assert gate.ok, gate.failed_checks
+
+
+SENSITIVE_PAGE = """<!doctype html>
+<html><body>
+<form>
+  <label for="full_name">Full name</label><input id="full_name" name="full_name" required>
+  <label for="heard">How did you hear about us?</label>
+  <input id="heard" name="heard" type="text" required>
+  <button type="submit">Submit application</button>
+</form>
+</body></html>
+"""
+
+
+@pytest.fixture
+def sensitive_url(tmp_path: Path):
+    (tmp_path / "index.html").write_text(SENSITIVE_PAGE, encoding="utf-8")
+    handler = partial(SimpleHTTPRequestHandler, directory=str(tmp_path))
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{server.server_address[1]}/index.html"
+    server.shutdown()
+
+
+def test_baseline_a_sensitive_field_filled_from_profile_without_llm(tmp_path: Path, sensitive_url: str) -> None:
+    run_id = "sensitive-code-fill"
+    script = [
+        json.dumps({"action": "fill_text", "field": "Full name", "value": "Jordan Example"}),
+        json.dumps({"action": "click", "field": "Submit application"}),
+    ]
+    client, sdk = _script_client(tmp_path, run_id, script)
+    with BrowserSession(expected_domain="127.0.0.1", allow_submit=False) as session:
+        gate = _agent(client, session, run_id).run(sensitive_url)
+    assert gate.ok, gate.failed_checks  # includes profile-correctness of the sensitive field
+    # zero LLM calls for the sensitive field: only name + click
+    assert sdk.chat.completions.create.call_count == 2
+    # the sensitive section never appears in any prompt
+    for call in sdk.chat.completions.create.call_args_list:
+        messages = call.kwargs["messages"]
+        assert not any('"sensitive"' in m["content"] for m in messages)
+
+
+def test_baseline_a_ai_answer_for_sensitive_field_is_never_accepted(tmp_path: Path, sensitive_url: str) -> None:
+    run_id = "sensitive-reject"
+    script = [
+        json.dumps({"action": "fill_text", "field": "How did you hear about us?", "value": "Some AI guess"}),
+        json.dumps({"action": "fill_text", "field": "Full name", "value": "Jordan Example"}),
+        json.dumps({"action": "click", "field": "Submit application"}),
+    ]
+    client, sdk = _script_client(tmp_path, run_id, script)
+    with BrowserSession(expected_domain="127.0.0.1", allow_submit=False) as session:
+        gate = _agent(client, session, run_id).run(sensitive_url)
+    # the AI-targeted attempt is rejected by V1 (field not offered to the LLM);
+    # the code-filled profile value stands and the gate still passes
+    assert gate.ok, gate.failed_checks
+    assert sdk.chat.completions.create.call_count == 3  # V4-rejected attempt + retried fill + click
