@@ -10,6 +10,9 @@ or mechanism. Nothing is marked handled or tested without a real pointer; gaps s
 - **tested** — covered by a passing test in `tests/` (test named below)
 - **known limitation** — not covered yet; an honest gap, not an aspiration
 
+Table qualifier **(unit guard)** — covered by unit tests of the V2/V4 validation primitives; the
+end-to-end procedure belongs to a later task (entries 3 and 10 say which).
+
 Last updated: 2026-12-01 (after Task 4 — Tasks 1–4 merged).
 
 ## Status at a glance
@@ -18,14 +21,14 @@ Last updated: 2026-12-01 (after Task 4 — Tasks 1–4 merged).
 |---|-----------|--------|
 | 1 | Custom dropdowns | known limitation |
 | 2 | Searchable dropdowns | known limitation |
-| 3 | Resume upload + auto-fill overwrite | tested |
+| 3 | Resume upload + auto-fill overwrite | tested (unit guard) |
 | 4 | Iframes | known limitation |
 | 5 | Shadow DOM | known limitation |
 | 6 | Conditional fields | known limitation |
 | 7 | Captcha | known limitation |
 | 8 | Apply opening a new tab | known limitation |
 | 9 | Selector matching two elements | known limitation |
-| 10 | Healed target being the wrong field | tested |
+| 10 | Healed target being the wrong field | tested (unit guard) |
 
 ## Entries
 
@@ -96,18 +99,24 @@ dedicated two-match test yet.
 ### 10. Healed target being the wrong field — tested
 
 If a (Phase 2) healed selector points at the wrong field, the value lands in the wrong place —
-V2 read-back after the action fails and V4 allows exactly one retry before field-fail, so a
-wrong heal can never silently pass. Pointer:
-`tests/test_validation_verify.py::test_v2_text_readback_mismatch_fails`,
-`tests/test_validation_retry.py::test_v4_exactly_one_retry_carries_the_error_feedback`,
-`::test_v4_field_fail_after_the_single_retry`. (The self-heal ladder itself is Phase 2 —
-read-back is the guard that exists and is tested now.)
+the guard that catches it is **V2 read-back** (`verify_readback`): it fails on any
+intended-vs-actual mismatch, whichever mechanism chose the selector, so a wrong heal can never
+silently pass. Pointer: `tests/test_validation_verify.py::test_v2_text_readback_mismatch_fails`.
+Related but **separate**: **V4** is the one-retry ladder for *AI-driven* failures (Phase 1) — a
+read-back mismatch attributable to an AI response/action gets exactly one retry with error
+feedback, then field-fail
+(`tests/test_validation_retry.py::test_v4_exactly_one_retry_carries_the_error_feedback`,
+`::test_v4_field_fail_after_the_single_retry`). The Phase 2 self-healing ladder is its own
+single-call mechanism for replay failures — no generic retry, not V4
+(`docs/plan.md` "Self-healing ladder"; `specs/validation.md` V4 failure-mode note). The ladder
+itself lands Phase 2; read-back is the guard that exists and is tested now.
 
 ## Known limitations (explicit)
 
 Entries **1, 2, 4, 5, 6, 7, 8, 9** are known limitations as of 2026-12-01: custom dropdowns,
 searchable dropdowns, iframes, shadow DOM, conditional fields, captcha, new-tab applies, and
 two-element selector matches are not covered yet. Entries **3** (resume upload + auto-fill
-overwrite) and **10** (healed wrong target) are **tested** via V2 read-back + V4. This section
+overwrite) and **10** (healed wrong target) are **tested (unit guard)** — V2 read-back is the
+guard in both; V4 is the separate Phase 1 AI-answer retry (see entries). This section
 must shrink — or each entry must gain a real pointer — as later tasks land; do not upgrade a
 status without a test or mechanism to cite.
