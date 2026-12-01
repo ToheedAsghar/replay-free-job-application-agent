@@ -102,15 +102,20 @@ class RunGuard:
         self._page_actions = 0
 
     def check_domain(self, url: str) -> None:
-        """V8 check 4: stop the run if the browser left the expected ATS domain.
+        """V8 check 4: stop the run if the browser left the expected ATS domain."""
+        assert_on_domain(url, self.limits.expected_domain)
 
-        Both sides are normalized (case, whitespace, trailing dot); an empty
-        expected_domain fails closed — no URL passes an unconfigured check.
-        """
-        hostname = (urlparse(url).hostname or "").lower()
-        expected = (self.limits.expected_domain or "").strip().lower().rstrip(".")
-        if not expected:
-            raise RunLimitExceeded("domain check", observed=hostname or url, limit="(unset — fail closed)")
-        on_domain = hostname == expected or hostname.endswith("." + expected)
-        if not on_domain:
-            raise RunLimitExceeded("domain check", observed=hostname or url, limit=expected)
+
+def assert_on_domain(url: str, expected_domain: str) -> None:
+    """V8 domain check as a pure function — shared by RunGuard and BrowserSession.
+
+    Both sides are normalized (case, whitespace, trailing dot); an empty
+    expected_domain fails closed — no URL passes an unconfigured check.
+    """
+    hostname = (urlparse(url).hostname or "").lower()
+    expected = (expected_domain or "").strip().lower().rstrip(".")
+    if not expected:
+        raise RunLimitExceeded("domain check", observed=hostname or url, limit="(unset — fail closed)")
+    on_domain = hostname == expected or hostname.endswith("." + expected)
+    if not on_domain:
+        raise RunLimitExceeded("domain check", observed=hostname or url, limit=expected)
