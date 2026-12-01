@@ -30,15 +30,15 @@ PRs 1–3 of 8 are merged: `specs/validation.md` (V1–V4 + V8), pinned deps + `
   - *Files:* `jobagent/llm/__init__.py`, `client.py`, `meter.py`, `pricing.json`; `jobagent/config.py` (+`load_pricing`); `tests/test_meter.py`, `tests/test_client.py`
   - *Scope:* M (4–6 files)
 
-- [ ] **Task 2: `implement-validation-rules`** — `jobagent/validation/`: V1 `ai_output.py`; V2 read-back + V3 page gate + shared success gate `verify.py`; V4 one-retry ladder + V8 run limits `retry.py`, tests.
+- [x] **Task 2: `implement-validation-rules`** — `jobagent/validation/`: V1 `ai_output.py`; V2 read-back + V3 page gate + shared success gate `verify.py`; V4 one-retry ladder + V8 run limits `retry.py`, tests.
   - *Acceptance criteria (mirrors plan's validation suite):*
-    - [ ] V1 rejects: invalid JSON, illegal action, missing-or-ambiguous field, dropdown value not in DOM options, upload file missing — each with the specific error fed to V4
-    - [ ] V2 read-back per action type incl. phone normalization `(555) 123-4567` ≡ `5551234567`
-    - [ ] V3 page-end gate states (continue / page advanced / page complete / unknown→stop) each covered
-    - [ ] V4: exactly one retry with error feedback, then field-fail; no other AI retry exists anywhere
-    - [ ] V8: token cap, dollar cap, max actions per page each stop an over-budget run **and report which check tripped**; domain check stops a run that leaves the expected ATS domain
-    - [ ] Shared success gate: each of the three checks fails independently and the log names the failed check
-    - [ ] Tests cite `specs/validation.md` rule IDs; no rule text duplicated outside the spec
+    - [x] V1 rejects: invalid JSON, illegal action, missing-or-ambiguous field, dropdown value not in DOM options, upload file missing — each with the specific error fed to V4
+    - [x] V2 read-back per action type incl. phone normalization `(555) 123-4567` ≡ `5551234567`
+    - [x] V3 page-end gate states (continue / page advanced / page complete / unknown→stop) each covered
+    - [x] V4: exactly one retry with error feedback, then field-fail; no other AI retry exists anywhere
+    - [x] V8: token cap, dollar cap, max actions per page each stop an over-budget run **and report which check tripped**; domain check stops a run that leaves the expected ATS domain
+    - [x] Shared success gate: each of the three checks fails independently and the log names the failed check
+    - [x] Tests cite `specs/validation.md` rule IDs; no rule text duplicated outside the spec
   - *Verification:* `pytest tests/test_validation_*.py`; full `make lint` + `make test`
   - *Dependencies:* Task 1 (V8 $/token caps consume meter state)
   - *Files:* `jobagent/validation/{__init__,ai_output,verify,retry}.py`; `tests/test_validation_{ai_output,verify,retry}.py`
