@@ -69,11 +69,11 @@ PRs 1–3 of 8 are merged: `specs/validation.md` (V1–V4 + V8), pinned deps + `
   - *Files:* `mock_ats/{__init__,app}.py` + templates or inline HTML; `tests/test_mock_ats.py`
   - *Scope:* S–M (3–4 files)
 
-- [ ] **Task 5: `document-edge-cases`** — `docs/edge-cases.md` starting list from the plan intro, each marked **handled / tested / known limitation**.
+- [x] **Task 5: `document-edge-cases`** — `docs/edge-cases.md` starting list from the plan intro, each marked **handled / tested / known limitation**.
   - *Acceptance criteria:*
-    - [ ] All 10 starting entries present: custom dropdowns, searchable dropdowns, resume upload + auto-fill overwrite, iframes, shadow DOM, conditional fields, captcha, apply opening a new tab, selector matching two elements, healed target being the wrong field
-    - [ ] Each has a status + one-line pointer (which test / which mechanism, e.g. hard Submit block, read-back-after-upload)
-    - [ ] States explicitly which entries are still **known limitations** (honest, not aspirational)
+    - [x] All 10 starting entries present: custom dropdowns, searchable dropdowns, resume upload + auto-fill overwrite, iframes, shadow DOM, conditional fields, captcha, apply opening a new tab, selector matching two elements, healed target being the wrong field
+    - [x] Each has a status + one-line pointer (which test / which mechanism, e.g. hard Submit block, read-back-after-upload)
+    - [x] States explicitly which entries are still **known limitations** (honest, not aspirational)
   - *Verification:* manual read-through vs plan line; full `make lint` + `make test`
   - *Dependencies:* Tasks 3–4 (statuses reflect what exists)
   - *Files:* `docs/edge-cases.md`

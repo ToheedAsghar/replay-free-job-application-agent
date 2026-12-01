@@ -19,7 +19,7 @@ Context: tasks/plan.md · PRs 1–3 merged · one branch + one PR per task · us
   - Deps: Task 2 · Scope: M
 - [x] **Task 4: add-mock-ats** — FastAPI variant A Greenhouse-like form + full-submit path (only place Submit is clicked); `TestClient` tests
   - Deps: none (kept serial for PR approvals) · Scope: S–M
-- [ ] **Task 5: document-edge-cases** — `docs/edge-cases.md`, all 10 starting entries marked handled / tested / known limitation
+- [x] **Task 5: document-edge-cases** — `docs/edge-cases.md`, all 10 starting entries marked handled / tested / known limitation
   - Deps: Tasks 3–4 · Scope: S
 
 ### Checkpoint B (after Tasks 3–5)
