@@ -87,15 +87,24 @@ def success_gate(
     required_fields_correct: bool,
     submit_found: bool,
     submit_clicked: bool,
+    post_received: bool | None = None,
 ) -> GateResult:
-    """The ONE shared success gate (all agents call it); logs which check failed."""
+    """The ONE shared success gate (all agents call it); logs which check failed.
+
+    `post_received=None` (default) is the real-domain branch: Submit must NOT be clicked.
+    `post_received` set (mock full-submit path) replaces that rule with: the POST was
+    clicked AND received — the mock success signal.
+    """
     failed: list[str] = []
     if not required_fields_correct:
         failed.append("required_fields_correct")
     if not submit_found:
         failed.append("submit_found")
-    if submit_clicked:
-        failed.append("submit_not_clicked")
+    if post_received is None:
+        if submit_clicked:
+            failed.append("submit_not_clicked")
+    elif not post_received:
+        failed.append("post_received")
     result = GateResult(ok=not failed, failed_checks=tuple(failed))
     if not result.ok:
         logger.warning("success gate failed: %s", ", ".join(result.failed_checks))

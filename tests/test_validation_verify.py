@@ -166,3 +166,22 @@ def test_v2_phone_non_digit_or_blank_values_do_not_falsely_pass() -> None:
         verify_readback(action_type="fill_text", intended="", actual="abc", kind="phone")
     # both genuinely blank is fine
     verify_readback(action_type="fill_text", intended="", actual="", kind="phone")
+
+
+def test_gate_mock_mode_passes_when_post_received() -> None:
+    # mock full-submit path: Submit IS clicked — success is the POST being received
+    result = success_gate(required_fields_correct=True, submit_found=True, submit_clicked=True, post_received=True)
+    assert result.ok
+    assert result.failed_checks == ()
+
+
+def test_gate_mock_mode_fails_when_post_not_received() -> None:
+    result = success_gate(required_fields_correct=True, submit_found=True, submit_clicked=True, post_received=False)
+    assert not result.ok
+    assert result.failed_checks == ("post_received",)
+
+
+def test_gate_mock_mode_ignores_submit_not_clicked_check() -> None:
+    # in mock mode the "not clicked" rule is replaced by the received rule
+    result = success_gate(required_fields_correct=True, submit_found=True, submit_clicked=True, post_received=True)
+    assert "submit_not_clicked" not in result.failed_checks
