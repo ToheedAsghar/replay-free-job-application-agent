@@ -1,3 +1,19 @@
+[project]
+name = "jobagent"
+version = "0.1.0"
+requires-python = ">=3.12"
+# Pinned dependencies (plan: pyproject.toml deps pinned). Exact versions.
+dependencies = [
+    "openai==3.61.0",
+    "playwright==1.65.2",
+    "fastapi==0.165.0",
+    "uvicorn==0.55.0",
+    "pydantic==2.14.4",
+    "rapidfuzz==3.14.6",
+    "jinja2==3.1.6",
+    "httpx==0.29.0",
+]
+
 [tool.ruff]
 line-length = 120
 target-version = "py312"
@@ -12,3 +28,4 @@ line_length = 120
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]
