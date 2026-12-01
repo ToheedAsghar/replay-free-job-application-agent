@@ -622,6 +622,7 @@ def test_sensitive_key_uses_word_boundaries() -> None:
 def test_button_selector_covers_value_aria_label_and_alt() -> None:
     sel = _button_selector({"id": "", "text": "Apply"})
     assert 'button:text-is("Apply")' in sel
+    assert 'button[aria-label="Apply"]' in sel  # icon button: empty innerText, aria-label only
     assert '[value="Apply"]' in sel  # input[type=submit|button] without id
     assert '[aria-label="Apply"]' in sel  # input with only an aria-label
     assert '[alt="Apply"]' in sel  # input[type=image] with only an alt

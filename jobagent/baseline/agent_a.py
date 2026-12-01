@@ -105,7 +105,7 @@ def _button_selector(button: dict[str, Any]) -> str:
     text = (button.get("text") or "").strip()
     esc = _esc(text)
     return (
-        f'button:text-is("{esc}"), '
+        f'button:text-is("{esc}"), button[aria-label="{esc}"], '
         f'input[type="submit"][value="{esc}"], input[type="button"][value="{esc}"], '
         f'input[type="submit"][aria-label="{esc}"], input[type="button"][aria-label="{esc}"], '
         f'input[type="image"][alt="{esc}"]'
