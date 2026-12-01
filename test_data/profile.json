@@ -1,0 +1,54 @@
+{
+  "standard": {
+    "full_name": "Jordan Example",
+    "email": "jordan.example@example.com",
+    "phone": "(555) 123-4567",
+    "city": "Springfield",
+    "resume_path": "test_data/resume.pdf"
+  },
+  "facts": {
+    "work_authorization": {
+      "value": "Yes",
+      "accepted_wordings": [
+        "are you authorized to work in the united states",
+        "do you have the right to work in the us",
+        "are you legally authorized to work",
+        "work authorization"
+      ]
+    },
+    "sponsorship_needed": {
+      "value": "No",
+      "accepted_wordings": [
+        "will you require visa sponsorship",
+        "do you need sponsorship",
+        "requires sponsorship",
+        "sponsorship needed"
+      ]
+    },
+    "willing_to_relocate": {
+      "value": "Yes",
+      "accepted_wordings": [
+        "are you willing to relocate",
+        "willing to relocate",
+        "open to relocation",
+        "relocate"
+      ]
+    }
+  },
+  "sensitive": {
+    "gender": "Prefer not to say",
+    "race": "Prefer not to say",
+    "disability": "No",
+    "veteran_status": "I am not a protected veteran",
+    "salary": "95000",
+    "how_did_you_hear": "Company career site",
+    "lgbtq": "Prefer not to say",
+    "pronouns": "they/them",
+    "criminal_record": "No"
+  },
+  "templates": {
+    "why_this_role": "I am excited about the {role} role at {company} because my experience aligns with the team's work.",
+    "why_this_company": "I want to join {company} because of its product direction and engineering culture.",
+    "cover_letter": "Dear {company} hiring team, I am applying for the {role} position and would welcome the opportunity to discuss how I can contribute."
+  }
+}
