@@ -626,3 +626,159 @@ def test_button_selector_covers_value_aria_label_and_alt() -> None:
     assert '[value="Apply"]' in sel  # input[type=submit|button] without id
     assert '[aria-label="Apply"]' in sel  # input with only an aria-label
     assert '[alt="Apply"]' in sel  # input[type=image] with only an alt
+
+
+def test_baseline_a_accepts_name_or_id_as_field_alias(tmp_path: Path, mock_url: str) -> None:
+    """Live LLMs often send the input's name/id instead of the snapshot label — accept both."""
+    run_id = "mock-name-alias"
+    resume = str(config.resolve_path("test_data/resume.pdf"))
+    script = [
+        json.dumps({"action": "fill_text", "field": "full_name", "value": "Jordan Example"}),
+        json.dumps({"action": "fill_text", "field": "email", "value": "jordan.example@example.com"}),
+        json.dumps({"action": "fill_text", "field": "phone", "value": "(555) 123-4567"}),
+        json.dumps({"action": "fill_text", "field": "city", "value": "Springfield"}),
+        json.dumps({"action": "upload_file", "field": "resume", "value": resume}),
+        json.dumps({"action": "check", "field": "work_authorization", "value": "Yes"}),
+        json.dumps({"action": "fill_text", "field": "why_this_role", "value": "Because."}),
+        json.dumps({"action": "click", "field": "Submit application"}),
+    ]
+    client, _ = _script_client(tmp_path, run_id, script)
+    with BrowserSession(expected_domain="127.0.0.1", allow_submit=True) as session:
+        gate = _agent(client, session, run_id).run(mock_url)
+    assert gate.ok, gate.failed_checks
+    assert mock_app.state.submissions[0]["city"] == "Springfield"
+
+
+# ── exit-check findings: aria-required, custom dropdowns, unmounted file input ──
+
+
+def test_baseline_a_fills_fields_marked_only_by_aria_required(tmp_path: Path) -> None:
+    """Greenhouse marks required via aria-required, not the HTML required attribute."""
+    page = """<!doctype html><html><body><form>
+      <label for="email">Email</label>
+      <input id="email" name="email" type="text" aria-required="true">
+      <button type="submit">Submit application</button>
+    </form></body></html>"""
+    (tmp_path / "index.html").write_text(page, encoding="utf-8")
+    handler = partial(SimpleHTTPRequestHandler, directory=str(tmp_path))
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{server.server_address[1]}/index.html"
+    try:
+        # no fill in the script — only a click. If aria-required is detected, the empty
+        # required field must fail the gate (the vacuous pass is the bug being tested).
+        script = [json.dumps({"action": "click", "field": "Submit application"})]
+        client, _ = _script_client(tmp_path, "aria-required", script)
+        with BrowserSession(expected_domain="127.0.0.1", allow_submit=False) as session:
+            gate = _agent(client, session, "aria-required").run(url)
+        assert "required_fields_correct" in gate.failed_checks
+    finally:
+        server.shutdown()
+
+
+def test_baseline_a_skips_custom_dropdown_combobox_fields(tmp_path: Path) -> None:
+    """react-select comboboxes can't be driven yet (edge case #1) — skipped, never gate-failing."""
+    page = """<!doctype html><html><body><form>
+      <label for="email">Email</label>
+      <input id="email" name="email" type="text" aria-required="true">
+      <label for="auth">Are you authorized to work in the U.S.?</label>
+      <input id="auth" role="combobox" aria-haspopup="list" aria-required="true" type="text">
+      <button type="submit">Submit application</button>
+    </form></body></html>"""
+    (tmp_path / "index.html").write_text(page, encoding="utf-8")
+    handler = partial(SimpleHTTPRequestHandler, directory=str(tmp_path))
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{server.server_address[1]}/index.html"
+    try:
+        run_id = "combobox-skip"
+        script = [
+            json.dumps({"action": "fill_text", "field": "Email", "value": "jordan.example@example.com"}),
+            json.dumps({"action": "click", "field": "Submit application"}),
+        ]
+        client, sdk = _script_client(tmp_path, run_id, script)
+        with BrowserSession(expected_domain="127.0.0.1", allow_submit=False) as session:
+            gate = _agent(client, session, run_id).run(url)
+        # combobox left unfilled (known limitation) — must not fail the gate,
+        # and must never be offered to the LLM (no rejected attempts in the call count)
+        assert gate.ok, gate.failed_checks
+        assert sdk.chat.completions.create.call_count == 2
+    finally:
+        server.shutdown()
+
+
+def test_baseline_a_readback_works_when_file_input_unmounts_after_upload(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Greenhouse removes the <input type=file> after selection; the chip shows the name."""
+    page = """<!doctype html><html><body><form>
+      <label for="full_name">Full name</label>
+      <input id="full_name" name="full_name" type="text" aria-required="true">
+      <label for="resume">Resume</label>
+      <input id="resume" name="resume" type="file" aria-required="true"
+             onchange="const n=this.files[0].name; this.insertAdjacentHTML('afterend','<p id=&quot;chip&quot;>'+n+'</p>'); this.remove();">
+      <button type="submit">Submit application</button>
+    </form></body></html>"""
+    (tmp_path / "index.html").write_text(page, encoding="utf-8")
+    handler = partial(SimpleHTTPRequestHandler, directory=str(tmp_path))
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{server.server_address[1]}/index.html"
+
+    # spy on V2 read-backs to prove the upload check actually saw the filename
+    import jobagent.baseline.agent_a as agent_mod
+
+    seen: list[dict] = []
+    real_verify = agent_mod.verify_readback
+
+    def spy(**kwargs):
+        seen.append(kwargs)
+        return real_verify(**kwargs)
+
+    monkeypatch.setattr(agent_mod, "verify_readback", spy)
+    try:
+        run_id = "unmount-upload"
+        resume = str(config.resolve_path("test_data/resume.pdf"))
+        script = [
+            json.dumps({"action": "upload_file", "field": "Resume", "value": resume}),
+            json.dumps({"action": "fill_text", "field": "Full name", "value": "Jordan Example"}),
+            json.dumps({"action": "click", "field": "Submit application"}),
+        ]
+        client, _ = _script_client(tmp_path, run_id, script)
+        with BrowserSession(expected_domain="127.0.0.1", allow_submit=False) as session:
+            gate = _agent(client, session, run_id).run(url)
+        assert gate.ok, gate.failed_checks
+        uploads = [k for k in seen if k.get("action_type") == "upload_file"]
+        assert uploads, "upload read-back never ran"
+        # without the chip fallback this is '' (input unmounted) and V2 fails
+        assert uploads[0]["actual"].rstrip().endswith("resume.pdf"), uploads[0]
+    finally:
+        server.shutdown()
+
+
+def test_sensitive_markers_cover_transgender_and_orientation_wording() -> None:
+    assert _sensitive_key("Are you a person of transgender experience?") == "lgbtq"
+    assert _sensitive_key("What sexual orientation do you most closely identify with?") == "lgbtq"
+
+
+def test_baseline_a_radio_option_label_aliases_to_group(tmp_path: Path, mock_url: str) -> None:
+    """Live LLMs often send the option label ('Yes') as the field — alias it to the group."""
+    run_id = "radio-option-alias"
+    resume = str(config.resolve_path("test_data/resume.pdf"))
+    script = [
+        json.dumps({"action": "fill_text", "field": "Full name", "value": "Jordan Example"}),
+        json.dumps({"action": "fill_text", "field": "Email", "value": "jordan.example@example.com"}),
+        json.dumps({"action": "fill_text", "field": "Phone", "value": "(555) 123-4567"}),
+        json.dumps({"action": "fill_text", "field": "City", "value": "Springfield"}),
+        json.dumps({"action": "upload_file", "field": "Resume", "value": resume}),
+        json.dumps({"action": "check", "field": "Yes", "value": "Yes"}),  # option label, not the group key
+        json.dumps({"action": "fill_text", "field": "Why do you want to work here?", "value": "Because."}),
+        json.dumps({"action": "click", "field": "Submit application"}),
+    ]
+    client, sdk = _script_client(tmp_path, run_id, script)
+    with BrowserSession(expected_domain="127.0.0.1", allow_submit=True) as session:
+        gate = _agent(client, session, run_id).run(mock_url)
+    assert gate.ok, gate.failed_checks
+    # no V4 detours: the option label resolves on the first attempt
+    assert sdk.chat.completions.create.call_count == 8
+    assert mock_app.state.submissions[0]["work_authorization"] == "Yes"

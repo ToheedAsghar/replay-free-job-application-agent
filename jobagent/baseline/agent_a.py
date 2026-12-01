@@ -60,6 +60,8 @@ SENSITIVE_MARKERS: dict[str, tuple[str, str]] = {
     "salary": (r"\bsalary\b", "salary"),
     "how did you hear": (r"\bhow did you hear\b", "how_did_you_hear"),
     "lgbtq": (r"\blgbtq\b", "lgbtq"),
+    "transgender": (r"\btransgender\b", "lgbtq"),
+    "sexual orientation": (r"\bsexual orientation\b", "lgbtq"),
     "pronoun": (r"\bpronouns?\b", "pronouns"),
     "criminal": (r"\bcriminals?\b", "criminal_record"),
     "conviction": (r"\bconvictions?\b", "criminal_record"),
@@ -139,7 +141,12 @@ def build_field_index(snapshot: dict) -> tuple[list[str], dict[str, dict[str, An
     keyed by their text. Returns (keys for validate_ai_output, key → execution entry).
     """
     index: dict[str, dict[str, Any]] = {}
+    skipped_comboboxes: list[str] = []
     for field in snapshot.get("fields", []):
+        if str(field.get("role") or "").lower() == "combobox":
+            # custom dropdowns (react-select etc.) can't be driven yet — edge-cases.md #1
+            skipped_comboboxes.append(str(field.get("label") or field.get("id") or "?"))
+            continue
         ftype = field.get("type", "")
         if ftype == "radio":
             name = field.get("name") or field.get("id")
@@ -155,6 +162,7 @@ def build_field_index(snapshot: dict) -> tuple[list[str], dict[str, dict[str, An
             index[key] = {
                 "kind": "radio",
                 "name": name,
+                "id": str(field.get("id") or ""),
                 "required": bool(field.get("required")),
                 "selector": f'[name="{_esc(name)}"]',
                 "values": [str(field.get("value", ""))],
@@ -170,7 +178,13 @@ def build_field_index(snapshot: dict) -> tuple[list[str], dict[str, dict[str, An
         key = _unique(field.get("label") or field.get("name") or field.get("id") or "", index)
         if not key:
             continue
-        entry: dict[str, Any] = {"kind": kind, "required": bool(field.get("required")), "selector": selector}
+        entry: dict[str, Any] = {
+            "kind": kind,
+            "required": bool(field.get("required")),
+            "selector": selector,
+            "name": str(field.get("name") or ""),
+            "id": str(field.get("id") or ""),
+        }
         if kind == "select":
             entry["options"] = list(field.get("options", []))
         index[key] = entry
@@ -183,7 +197,34 @@ def build_field_index(snapshot: dict) -> tuple[list[str], dict[str, dict[str, An
             "required": False,
             "selector": _button_selector(button),
         }
+    if skipped_comboboxes:
+        logger.warning(
+            "skipping %d custom-dropdown field(s) — known limitation (edge-cases.md #1): %s",
+            len(skipped_comboboxes),
+            ", ".join(skipped_comboboxes),
+        )
     return list(index), index
+
+
+def _alias_map(index: dict[str, dict[str, Any]]) -> dict[str, str]:
+    """casefolded alias → canonical key: label, name, id, and unique option labels all resolve."""
+    aliases: dict[str, str] = {}
+    for key, entry in index.items():
+        aliases.setdefault(key.casefold(), key)
+        for part in (entry.get("name"), entry.get("id")):
+            if part:
+                aliases.setdefault(str(part).casefold(), key)
+    # a radio option label ("Yes") addresses its group — only when unambiguous across groups
+    option_labels: dict[str, set[str]] = {}
+    for key, entry in index.items():
+        if entry.get("kind") == "radio":
+            for label in entry.get("labels", []):
+                if str(label).strip():
+                    option_labels.setdefault(str(label).casefold(), set()).add(key)
+    for label, keys in option_labels.items():
+        if len(keys) == 1:
+            aliases.setdefault(label, next(iter(keys)))
+    return aliases
 
 
 def _submit_found(snapshot: dict) -> bool:
@@ -199,8 +240,16 @@ def _field_is_sensitive(field: dict) -> bool:
 
 
 def _without_sensitive(snapshot: dict) -> dict:
-    """Snapshot with sensitive fields removed — the LLM never even sees those questions."""
-    return {**snapshot, "fields": [f for f in snapshot.get("fields", []) if not _field_is_sensitive(f)]}
+    """Snapshot fields the LLM must not see: sensitive questions (V6 constraint) and
+    custom-dropdown comboboxes it cannot drive (edge-cases.md #1)."""
+    return {
+        **snapshot,
+        "fields": [
+            f
+            for f in snapshot.get("fields", [])
+            if not _field_is_sensitive(f) and str(f.get("role") or "").lower() != "combobox"
+        ],
+    }
 
 
 class BaselineA:
@@ -244,7 +293,8 @@ class BaselineA:
             "You are driving a job application form, one action at a time. "
             "Answer ONLY from this profile JSON. Reply with exactly one JSON object and nothing else: "
             '{"action": "fill_text"|"select_option"|"check"|"uncheck"|"upload_file"|"click", '
-            '"field": "<field key from the snapshot>", "value": "<answer>"}. '
+            '"field": "<the field\'s label text exactly as shown in the snapshot — not the name/id attribute>", '
+            '"value": "<answer>"}. '
             "Upload the resume FIRST, then fill the other fields (page auto-fill can overwrite them). "
             "When every required field is filled, use action click on the submit button. "
             f"Profile: {json.dumps(llm_profile)}"
@@ -282,6 +332,22 @@ class BaselineA:
         if kind == "checkbox":
             return page.evaluate(
                 "s => { const el = document.querySelector(s); return el && el.checked ? 'checked' : 'unchecked'; }",
+                selector,
+            )
+        if kind == "file":
+            return page.evaluate(
+                r"""s => {
+                    const el = document.querySelector(s);
+                    if (el && el.value) return el.value;
+                    // Greenhouse unmounts the input after selection; the widget chip shows the name
+                    for (const node of document.querySelectorAll('p, span, div, li')) {
+                        if (node.children.length === 0) {
+                            const t = (node.textContent || '').trim();
+                            if (/^[\w\-. ()]+\.(pdf|docx?|txt|rtf)$/i.test(t)) return t;
+                        }
+                    }
+                    return '';
+                }""",
                 selector,
             )
         if kind == "select":
@@ -358,6 +424,7 @@ class BaselineA:
                     continue  # no fixed-answer file fields
                 self._execute_and_verify(action, entry)
                 filled[key] = str(action.get("value", ""))
+                logger.info("step: %s field=%r (sensitive, code-filled)", action["action"], key)
                 self.guard.note_action()
             except RunLimitExceeded:
                 raise  # a tripped V8 limit stops the run — never swallowed here
@@ -386,13 +453,18 @@ class BaselineA:
             model=self.model,
             messages=self._messages(snapshot, filled, hint, feedback),
         )
-        # best-effort field capture so a V1 failure still names the field it targeted
+        # best-effort parse: resolve name/id/label/case aliases to the canonical key,
+        # then capture the field so a V1 failure still names what it targeted
         try:
             parsed = json.loads(raw)
-            if isinstance(parsed, dict) and isinstance(parsed.get("field"), str):
-                holder["field"] = parsed["field"]
         except (json.JSONDecodeError, TypeError):
-            pass
+            parsed = None
+        if isinstance(parsed, dict) and isinstance(parsed.get("field"), str):
+            resolved = _alias_map(index).get(parsed["field"].casefold(), parsed["field"])
+            if resolved != parsed["field"]:
+                parsed["field"] = resolved
+                raw = json.dumps(parsed)
+            holder["field"] = parsed["field"]
         action = validate_ai_output(
             raw,
             fields=keys,
@@ -462,7 +534,7 @@ class BaselineA:
         elif at == "upload_file":
             if kind != "file":
                 raise ValueError(f"upload_file is not valid for {kind} field {action['field']!r}")
-            page.set_input_files(selector, str(value))
+            page.set_input_files(selector, str(value), timeout=10_000)
             verify_readback(action_type="upload_file", intended=str(value), actual=self._read(entry))
 
     # ── final verification + gate ────────────────────────────────────────
@@ -600,6 +672,7 @@ class BaselineA:
                     last_snapshot = self.session.snapshot()
                     continue
                 action = outcome.value
+                logger.info("step: %s field=%r", action["action"], action.get("field"))
                 if action["action"] == "click":
                     entry = index[action["field"]]
                     is_submit = bool(SUBMIT_LIKE.search(action["field"]))
@@ -662,6 +735,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--model", default="gpt-4o-mini")
     args = parser.parse_args(argv)
 
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     run_id = args.run_id or uuid4().hex[:12]
     client = LLMClient(meter=Meter(), run_id=run_id)
     profile = load_profile()
