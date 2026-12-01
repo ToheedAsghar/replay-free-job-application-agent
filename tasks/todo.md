@@ -17,7 +17,7 @@ Context: tasks/plan.md · PRs 1–3 merged · one branch + one PR per task · us
 
 - [x] **Task 3: add-browser-session** — `session.py` (hard Submit block on real domains, V8 domain check, break-injection hook) + `snapshot.py` (form-scoped compact a11y JSON); `playwright install chromium`; tests against local pages only
   - Deps: Task 2 · Scope: M
-- [ ] **Task 4: add-mock-ats** — FastAPI variant A Greenhouse-like form + full-submit path (only place Submit is clicked); `TestClient` tests
+- [x] **Task 4: add-mock-ats** — FastAPI variant A Greenhouse-like form + full-submit path (only place Submit is clicked); `TestClient` tests
   - Deps: none (kept serial for PR approvals) · Scope: S–M
 - [ ] **Task 5: document-edge-cases** — `docs/edge-cases.md`, all 10 starting entries marked handled / tested / known limitation
   - Deps: Tasks 3–4 · Scope: S

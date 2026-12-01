@@ -59,11 +59,11 @@ PRs 1–3 of 8 are merged: `specs/validation.md` (V1–V4 + V8), pinned deps + `
   - *Files:* `jobagent/browser/{__init__,session,snapshot}.py`; `tests/test_browser_{session,snapshot}.py`
   - *Scope:* M (4 files)
 
-- [ ] **Task 4: `add-mock-ats`** — `mock_ats/` minimal FastAPI variant A: Greenhouse-like form (standard fields + resume upload + custom question) with the **full-submit path** (the only place Submit is ever clicked).
+- [x] **Task 4: `add-mock-ats`** — `mock_ats/` minimal FastAPI variant A: Greenhouse-like form (standard fields + resume upload + custom question) with the **full-submit path** (the only place Submit is ever clicked).
   - *Acceptance criteria:*
-    - [ ] `uvicorn mock_ats.app:app` serves a fillable form; POST on submit returns/records `received` (the mock success-gate signal)
-    - [ ] FastAPI `TestClient` tests: form renders, field types present, submit POST accepted
-    - [ ] README-level run instructions in the PR description (no README rewrite yet — Phase 4)
+    - [x] `uvicorn mock_ats.app:app` serves a fillable form; POST on submit returns/records `received` (the mock success-gate signal)
+    - [x] FastAPI `TestClient` tests: form renders, field types present, submit POST accepted
+    - [x] README-level run instructions in the PR description (no README rewrite yet — Phase 4)
   - *Verification:* `pytest tests/test_mock_ats.py`; full `make lint` + `make test`
   - *Dependencies:* None (parallelizable with Tasks 2–3; kept serial per PR-approval workflow)
   - *Files:* `mock_ats/{__init__,app}.py` + templates or inline HTML; `tests/test_mock_ats.py`
