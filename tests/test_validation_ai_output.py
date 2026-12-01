@@ -96,3 +96,58 @@ def test_v1_error_feeds_v4_with_specific_check() -> None:
 
 def test_v1_action_vocabulary_is_the_documented_set() -> None:
     assert ALLOWED_ACTIONS == {"fill_text", "select_option", "check", "uncheck", "upload_file", "click"}
+
+
+def test_v1_rejects_unhashable_action_type_without_typeerror() -> None:
+    for raw in (
+        '{"action": ["fill_text"], "field": "Email", "value": "x"}',
+        '{"action": {"type": "fill_text"}, "field": "Email", "value": "x"}',
+    ):
+        with pytest.raises(ValidationError) as excinfo:
+            validate_ai_output(raw, fields=FIELDS)
+        assert excinfo.value.rule == "V1"
+        assert "action" in str(excinfo.value).lower()
+
+
+def test_v1_rejects_fill_text_with_missing_or_null_value() -> None:
+    for raw in (
+        '{"action": "fill_text", "field": "Email"}',
+        '{"action": "fill_text", "field": "Email", "value": null}',
+        '{"action": "fill_text", "field": "Email", "value": 42}',
+    ):
+        with pytest.raises(ValidationError) as excinfo:
+            validate_ai_output(raw, fields=FIELDS)
+        assert excinfo.value.rule == "V1"
+        assert "value" in str(excinfo.value).lower()
+
+
+def test_v1_upload_restricted_to_allowed_directory(tmp_path: Path) -> None:
+    allowed = tmp_path / "test_data"
+    allowed.mkdir()
+    resume = allowed / "resume.pdf"
+    resume.write_bytes(b"%PDF-1.4")
+    raw = f'{{"action": "upload_file", "field": "Resume", "value": "{resume}"}}'
+    assert validate_ai_output(raw, fields=FIELDS, allowed_upload_dir=allowed)["action"] == "upload_file"
+
+
+def test_v1_upload_outside_allowed_directory_is_rejected(tmp_path: Path) -> None:
+    allowed = tmp_path / "test_data"
+    allowed.mkdir()
+    secret = tmp_path / "env-like-file.pdf"  # sits outside the allowed dir
+    secret.write_bytes(b"sk-not-for-upload")
+    raw = f'{{"action": "upload_file", "field": "Resume", "value": "{secret}"}}'
+    with pytest.raises(ValidationError) as excinfo:
+        validate_ai_output(raw, fields=FIELDS, allowed_upload_dir=allowed)
+    assert excinfo.value.rule == "V1"
+    assert "allowed" in str(excinfo.value).lower()
+
+
+def test_v1_upload_rejects_path_traversal_out_of_allowed_directory(tmp_path: Path) -> None:
+    allowed = tmp_path / "test_data"
+    allowed.mkdir()
+    outside = tmp_path / "sneaky.pdf"
+    outside.write_bytes(b"%PDF-1.4")
+    raw = f'{{"action": "upload_file", "field": "Resume", "value": "{allowed}/../sneaky.pdf"}}'
+    with pytest.raises(ValidationError) as excinfo:
+        validate_ai_output(raw, fields=FIELDS, allowed_upload_dir=allowed)
+    assert "allowed" in str(excinfo.value).lower()

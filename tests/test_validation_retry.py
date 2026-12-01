@@ -177,3 +177,31 @@ def test_v8_failure_message_names_the_check_and_measured_value(tmp_path: Path) -
     message = str(excinfo.value)
     assert excinfo.value.check in message
     assert "2" in str(excinfo.value.observed) and "1" in str(excinfo.value.limit)
+
+
+def test_v8_stop_propagates_out_of_one_retry_without_retrying() -> None:
+    """A tripped V8 limit ends the run — V4 must not swallow it or retry."""
+    calls = []
+
+    def attempt(feedback: str | None) -> str:
+        calls.append(feedback)
+        raise RunLimitExceeded("token cap", observed=100, limit=50)
+
+    with pytest.raises(RunLimitExceeded) as excinfo:
+        run_with_one_retry(attempt, field="Email")
+    assert excinfo.value.check == "token cap"
+    assert len(calls) == 1  # stopped on attempt 1 — no retry
+
+
+def test_v8_domain_check_normalizes_expected_domain_case(tmp_path: Path) -> None:
+    guard = make_guard(tmp_path, expected_domain="  Boards.Greenhouse.IO.  ")
+    guard.check_domain("https://boards.greenhouse.io/jobs/123")
+
+
+def test_v8_domain_check_fails_closed_when_expected_domain_empty(tmp_path: Path) -> None:
+    guard = make_guard(tmp_path, expected_domain="")
+    with pytest.raises(RunLimitExceeded) as excinfo:
+        guard.check_domain("https://boards.greenhouse.io/jobs/123")
+    assert excinfo.value.check == "domain check"
+    with pytest.raises(RunLimitExceeded):
+        guard.check_domain("javascript:alert(1)")  # no hostname at all

@@ -146,3 +146,23 @@ def test_gate_logs_which_check_failed(caplog) -> None:
     with caplog.at_level(logging.WARNING, logger="jobagent.validation.verify"):
         success_gate(required_fields_correct=False, submit_found=True, submit_clicked=False)
     assert any("required_fields_correct" in record.message for record in caplog.records)
+
+
+def test_v2_upload_readback_handles_fakepath_and_widget_labels(tmp_path) -> None:
+    resume = tmp_path / "resume.pdf"
+    resume.write_bytes(b"%PDF-1.4")
+    # real browsers report C:\fakepath\...; ATS widgets append labels
+    verify_readback(action_type="upload_file", intended=str(resume), actual="C:\\fakepath\\resume.pdf")
+    verify_readback(action_type="upload_file", intended=str(resume), actual="resume.pdf (Remove)")
+    with pytest.raises(ValidationError, match="V2"):
+        verify_readback(action_type="upload_file", intended=str(resume), actual="other-cover-letter.pdf")
+
+
+def test_v2_phone_non_digit_or_blank_values_do_not_falsely_pass() -> None:
+    # both normalize to "" but the values are not equivalent
+    with pytest.raises(ValidationError, match="V2"):
+        verify_readback(action_type="fill_text", intended="abc", actual="", kind="phone")
+    with pytest.raises(ValidationError, match="V2"):
+        verify_readback(action_type="fill_text", intended="", actual="abc", kind="phone")
+    # both genuinely blank is fine
+    verify_readback(action_type="fill_text", intended="", actual="", kind="phone")

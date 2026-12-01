@@ -29,15 +29,23 @@ class FieldOutcome:
 
 
 def run_with_one_retry(attempt: Callable[[str | None], T], *, field: str) -> FieldOutcome:
-    """V4: one attempt, then exactly one retry carrying the error feedback; then field-fail."""
+    """V4: one attempt, then exactly one retry carrying the error feedback; then field-fail.
+
+    A tripped V8 limit (`RunLimitExceeded`) is a run stop, not a field error — it
+    propagates immediately and is never retried.
+    """
     try:
         value = attempt(None)
         return FieldOutcome(ok=True, value=value, error=None, attempts=1)
+    except RunLimitExceeded:
+        raise
     except Exception as first_error:
         feedback = str(first_error)
     try:
         value = attempt(feedback)
         return FieldOutcome(ok=True, value=value, error=None, attempts=2)
+    except RunLimitExceeded:
+        raise
     except Exception as second_error:
         logger.warning("field failed after one retry: %s — %s", field, second_error)
         return FieldOutcome(ok=False, value=None, error=str(second_error), attempts=2)
@@ -94,9 +102,15 @@ class RunGuard:
         self._page_actions = 0
 
     def check_domain(self, url: str) -> None:
-        """V8 check 4: stop the run if the browser left the expected ATS domain."""
-        hostname = urlparse(url).hostname or ""
-        expected = self.limits.expected_domain
+        """V8 check 4: stop the run if the browser left the expected ATS domain.
+
+        Both sides are normalized (case, whitespace, trailing dot); an empty
+        expected_domain fails closed — no URL passes an unconfigured check.
+        """
+        hostname = (urlparse(url).hostname or "").lower()
+        expected = (self.limits.expected_domain or "").strip().lower().rstrip(".")
+        if not expected:
+            raise RunLimitExceeded("domain check", observed=hostname or url, limit="(unset — fail closed)")
         on_domain = hostname == expected or hostname.endswith("." + expected)
         if not on_domain:
             raise RunLimitExceeded("domain check", observed=hostname or url, limit=expected)

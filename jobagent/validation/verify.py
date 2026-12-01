@@ -20,12 +20,25 @@ def normalize_phone(value: str) -> str:
     return "".join(ch for ch in value if ch.isdigit())
 
 
+def _shown_filename(actual: str) -> str:
+    """Strip browser directory prefixes (C:\\fakepath\\...) down to the displayed file name."""
+    return actual.replace("\\", "/").rsplit("/", 1)[-1].strip()
+
+
 def verify_readback(*, action_type: str, intended: str, actual: str, kind: str = "text") -> None:
     """V2: compare the field's read-back value against what the action intended; raise on mismatch."""
     if kind == "phone":
-        matches = normalize_phone(intended) == normalize_phone(actual)
+        intended_digits, actual_digits = normalize_phone(intended), normalize_phone(actual)
+        # equal digits — but if neither side has any, both must be genuinely blank
+        matches = intended_digits == actual_digits and not (
+            intended_digits == "" and (bool(intended.strip()) or bool(actual.strip()))
+        )
     elif action_type == "upload_file":
-        matches = bool(actual) and Path(intended).name == actual
+        # spec: "the field shows the uploaded file (name present)" — accept fakepath
+        # prefixes and widget labels like "resume.pdf (Remove)", exact name otherwise
+        name = Path(intended).name
+        shown = _shown_filename(actual)
+        matches = bool(name) and (shown == name or shown.startswith(name + " ") or shown.startswith(name + "("))
     else:
         matches = intended == actual
     if not matches:
