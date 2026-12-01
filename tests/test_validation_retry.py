@@ -205,3 +205,8 @@ def test_v8_domain_check_fails_closed_when_expected_domain_empty(tmp_path: Path)
     assert excinfo.value.check == "domain check"
     with pytest.raises(RunLimitExceeded):
         guard.check_domain("javascript:alert(1)")  # no hostname at all
+
+
+def test_v8_domain_check_strips_trailing_dot_from_hostname(tmp_path: Path) -> None:
+    guard = make_guard(tmp_path)
+    guard.check_domain("https://boards.greenhouse.io./jobs/123")  # FQDN trailing dot

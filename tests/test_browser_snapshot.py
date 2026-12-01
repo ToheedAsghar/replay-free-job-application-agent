@@ -90,3 +90,29 @@ def test_snapshot_is_compact_not_full_page(session) -> None:
 
 def test_snapshot_via_session_matches_free_function(session) -> None:
     assert session.snapshot() == take_snapshot(session.page)
+
+
+def test_snapshot_excludes_hidden_and_submit_inputs(session) -> None:
+    session.page.set_content(
+        """
+        <form>
+          <input type="hidden" name="csrf" value="secret-token-abc123">
+          <label for="email2">Email</label>
+          <input id="email2" name="email2" type="email">
+          <input type="submit" value="Ship it">
+        </form>
+        """
+    )
+    snap = take_snapshot(session.page)
+    types = [f["type"] for f in snap["fields"] if f["tag"] == "input"]
+    assert "hidden" not in types
+    assert "submit" not in types
+    assert "secret-token-abc123" not in json.dumps(snap)
+    assert "Ship it" in [b["text"] for b in snap["buttons"]]  # submit lives in buttons only
+
+
+def test_snapshot_captures_implicit_wrapped_labels(session) -> None:
+    session.page.set_content('<form><label>Phone number<input id="phone" name="phone"></label></form>')
+    snap = take_snapshot(session.page)
+    fields = {f["id"]: f for f in snap["fields"]}
+    assert fields["phone"]["label"] == "Phone number"

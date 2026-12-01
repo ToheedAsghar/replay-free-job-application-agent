@@ -112,7 +112,7 @@ def assert_on_domain(url: str, expected_domain: str) -> None:
     Both sides are normalized (case, whitespace, trailing dot); an empty
     expected_domain fails closed — no URL passes an unconfigured check.
     """
-    hostname = (urlparse(url).hostname or "").lower()
+    hostname = (urlparse(url).hostname or "").lower().rstrip(".")
     expected = (expected_domain or "").strip().lower().rstrip(".")
     if not expected:
         raise RunLimitExceeded("domain check", observed=hostname or url, limit="(unset — fail closed)")

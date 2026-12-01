@@ -1,8 +1,8 @@
 """Browser session: headless chromium via Playwright.
 
 Enforces the hard Submit block (real-domain mode: Submit-like clicks fail; only the
-mock full-submit path may set allow_submit=True) and the V8 domain check on every
-navigation. `break_hook` is the Phase-3 break-injection point.
+mock full-submit path may set allow_submit=True) and the V8 domain check before and
+after every navigation. `break_hook` is the Phase-3 break-injection point.
 """
 
 from __future__ import annotations
@@ -25,15 +25,38 @@ class SubmitBlockedError(Exception):
 
 
 def is_submit_like(meta: dict[str, Any]) -> bool:
-    """True when an element's tag/type/text marks it as a final Submit control."""
+    """True when the effective control (clicked element or its closest button ancestor) is Submit-like.
+
+    `meta` carries the control's tag/type/role plus every readable label
+    (innerText, value, aria-label, alt, title) — any match counts, so icon text
+    cannot short-circuit an aria-label.
+    """
     tag = meta.get("tag", "")
-    if tag == "button":
-        pass
-    elif tag == "input" and meta.get("type") in {"submit", "image"}:
-        pass
-    else:
+    type_ = meta.get("type", "")
+    role = meta.get("role", "")
+    is_control = tag == "button" or role == "button" or (tag == "input" and type_ in {"submit", "button", "image"})
+    if not is_control:
         return False
-    return bool(SUBMIT_LIKE.search(meta.get("text", "")))
+    texts = [t for t in meta.get("texts", []) if t]
+    if not texts and tag == "input" and type_ in {"submit", "image"}:
+        return True  # no readable label → UA default ("Submit")
+    return any(SUBMIT_LIKE.search(text) for text in texts)
+
+
+_CLICK_META_JS = """el => {
+  const control = el.closest('button, input[type="submit"], input[type="image"], [role="button"]') || el;
+  const candidates = [
+    control.innerText, control.value,
+    control.getAttribute('aria-label'), control.getAttribute('alt'), control.getAttribute('title'),
+    el.getAttribute('aria-label'), el.innerText,
+  ];
+  return {
+    tag: control.tagName.toLowerCase(),
+    type: (control.getAttribute('type') || '').toLowerCase(),
+    role: (control.getAttribute('role') || '').toLowerCase(),
+    texts: candidates.map(s => (s || '').trim()).filter(Boolean),
+  };
+}"""
 
 
 class BrowserSession:
@@ -57,17 +80,25 @@ class BrowserSession:
         from playwright.sync_api import sync_playwright
 
         self._playwright = sync_playwright().start()
-        self._browser = self._playwright.chromium.launch(headless=True)
-        self._page = self._browser.new_page()
+        try:
+            self._browser = self._playwright.chromium.launch(headless=True)
+            self._page = self._browser.new_page()
+        except BaseException:
+            self.close()  # never leak the driver process on a failed launch
+            raise
 
     def close(self) -> None:
-        if self._browser is not None:
-            self._browser.close()
-        if self._playwright is not None:
-            self._playwright.stop()
-        self._browser = None
-        self._playwright = None
-        self._page = None
+        try:
+            if self._browser is not None:
+                self._browser.close()
+        finally:
+            try:
+                if self._playwright is not None:
+                    self._playwright.stop()
+            finally:
+                self._browser = None
+                self._playwright = None
+                self._page = None
 
     def __enter__(self) -> BrowserSession:
         self.start()
@@ -87,27 +118,28 @@ class BrowserSession:
         assert_on_domain(self.page.url, self.expected_domain)
 
     def goto(self, url: str) -> None:
-        """Navigate, then run the V8 domain check and the break-injection hook."""
+        """Check the domain BEFORE any network I/O, navigate, then re-check (catches redirects)."""
+        assert_on_domain(url, self.expected_domain)
         self.page.goto(url)
         self.check_domain()
         if self.break_hook is not None:
             self.break_hook(self.page)
 
     def click(self, selector: str) -> None:
-        """Click a target; hard-block Submit-like controls unless allow_submit (mock path)."""
+        """Click a target; hard-block Submit-like controls unless allow_submit (mock path).
+
+        The block inspects the closest button-like ancestor of the target, and the
+        domain is re-checked after the click in case it navigated off-domain.
+        """
         locator = self.page.locator(selector).first
-        meta = locator.evaluate(
-            """el => ({
-                tag: el.tagName.toLowerCase(),
-                type: (el.getAttribute('type') || '').toLowerCase(),
-                text: (el.innerText || el.value || el.getAttribute('aria-label') || '').trim(),
-            })"""
-        )
+        meta = locator.evaluate(_CLICK_META_JS)
         if is_submit_like(meta) and not self.allow_submit:
+            labels = ", ".join(repr(t) for t in meta.get("texts", [])) or repr(meta.get("type", ""))
             raise SubmitBlockedError(
-                f"hard Submit block: refusing to click {meta['text']!r} — real-domain mode never clicks Submit"
+                f"hard Submit block: refusing to click control matching {labels} — real-domain mode never clicks Submit"
             )
         locator.click()
+        self.check_domain()
 
     def wait_for_selector(self, selector: str, timeout: float = 10_000) -> None:
         self.page.wait_for_selector(selector, timeout=timeout)

@@ -126,3 +126,146 @@ def test_wait_for_selector_returns_when_present(sessions, local_url) -> None:
     session = sessions(expected_domain="127.0.0.1")
     session.goto(local_url)
     session.wait_for_selector("#email")
+
+
+# --- Hard Submit block bypass cases (review finding 1) -----------------------------------------
+
+
+def test_submit_block_catches_nested_child_target(sessions, local_url) -> None:
+    session = sessions(expected_domain="127.0.0.1", allow_submit=False)
+    session.goto(local_url)
+    session.page.set_content(
+        '<form onsubmit="event.preventDefault(); window.__submitted = true;">'
+        '<button type="submit" id="final"><span id="inner">Submit application</span></button></form>'
+    )
+    with pytest.raises(SubmitBlockedError):
+        session.click("#inner")  # child of the submit button
+    assert session.page.evaluate("() => window.__submitted === true") is False
+
+
+def test_submit_block_catches_valueless_submit_input(sessions, local_url) -> None:
+    session = sessions(expected_domain="127.0.0.1", allow_submit=False)
+    session.goto(local_url)
+    session.page.set_content(
+        '<form onsubmit="event.preventDefault(); window.__submitted = true;"><input type="submit" id="bare"></form>'
+    )
+    with pytest.raises(SubmitBlockedError):
+        session.click("#bare")  # UA default label is "Submit"
+
+
+def test_submit_block_catches_role_button_with_submit_text(sessions, local_url) -> None:
+    session = sessions(expected_domain="127.0.0.1", allow_submit=False)
+    session.goto(local_url)
+    session.page.set_content(
+        '<form onsubmit="event.preventDefault(); window.__submitted = true;">'
+        '<a role="button" id="rl" href="#">Apply now</a></form>'
+    )
+    with pytest.raises(SubmitBlockedError):
+        session.click("#rl")
+
+
+def test_role_button_with_ordinary_text_is_still_clickable(sessions, local_url) -> None:
+    session = sessions(expected_domain="127.0.0.1", allow_submit=False)
+    session.goto(local_url)
+    session.page.set_content('<div role="button" id="cancel" onclick="window.__clicked = true;">Cancel</div>')
+    session.click("#cancel")
+    assert session.page.evaluate("() => window.__clicked === true") is True
+
+
+def test_submit_block_reads_image_alt_and_aria_label_over_icon_text(sessions, local_url) -> None:
+    session = sessions(expected_domain="127.0.0.1", allow_submit=False)
+    session.goto(local_url)
+
+    session.page.set_content(
+        '<form onsubmit="event.preventDefault(); window.__submitted = true;">'
+        '<input type="image" alt="Submit" id="img"></form>'
+    )
+    with pytest.raises(SubmitBlockedError):
+        session.click("#img")
+
+    session.page.set_content(
+        '<form onsubmit="event.preventDefault(); window.__submitted = true;">'
+        '<button id="icon" aria-label="Submit">→</button></form>'
+    )
+    with pytest.raises(SubmitBlockedError):
+        session.click("#icon")  # icon text must not short-circuit the aria-label
+
+
+# --- Navigation ordering (review finding 2) ----------------------------------------------------
+
+
+def test_goto_blocks_off_domain_url_before_any_navigation(sessions) -> None:
+    session = sessions(expected_domain="boards.greenhouse.io")
+    with pytest.raises(RunLimitExceeded) as excinfo:
+        session.goto("http://127.0.0.1:1/never-fetched")
+    assert excinfo.value.check == "domain check"
+    assert session.page.url == "about:blank"  # no network I/O happened
+
+
+def test_click_rechecks_domain_after_every_click(sessions, local_url, monkeypatch) -> None:
+    session = sessions(expected_domain="127.0.0.1")
+    session.goto(local_url)
+    checks = []
+    monkeypatch.setattr(session, "check_domain", lambda: checks.append(session.page.url))
+    session.click("#save")
+    assert checks  # domain re-verified after the click
+
+
+# --- Resource cleanup and API nits (review findings 4–5) ---------------------------------------
+
+
+def test_context_manager_starts_and_closes() -> None:
+    with BrowserSession(expected_domain="127.0.0.1") as session:
+        assert session.page is not None
+    assert session._page is None and session._browser is None and session._playwright is None
+
+
+def test_page_before_start_raises() -> None:
+    session = BrowserSession(expected_domain="127.0.0.1")
+    with pytest.raises(RuntimeError, match="not started"):
+        _ = session.page
+
+
+def test_close_cleans_up_a_partial_start() -> None:
+    session = BrowserSession(expected_domain="127.0.0.1")
+
+    class FakePlaywright:
+        def __init__(self) -> None:
+            self.stopped = False
+
+        def stop(self) -> None:
+            self.stopped = True
+
+    fake = FakePlaywright()
+    session._playwright = fake  # simulate launch() never having run
+    session.close()
+    assert fake.stopped
+    assert session._playwright is None and session._page is None
+
+
+def test_start_failure_stops_playwright_and_reraises(monkeypatch) -> None:
+    import playwright.sync_api as p
+
+    stopped = {"value": False}
+
+    class FakeBrowserType:
+        @staticmethod
+        def launch(**kwargs):
+            raise RuntimeError("no browser binary")
+
+    class FakePlaywright:
+        chromium = FakeBrowserType()
+
+        def stop(self) -> None:
+            stopped["value"] = True
+
+    class FakeStarter:
+        def start(self) -> FakePlaywright:
+            return FakePlaywright()
+
+    monkeypatch.setattr(p, "sync_playwright", lambda: FakeStarter())
+    session = BrowserSession(expected_domain="127.0.0.1")
+    with pytest.raises(RuntimeError, match="no browser binary"):
+        session.start()
+    assert stopped["value"]
+    assert session._playwright is None and session._browser is None
