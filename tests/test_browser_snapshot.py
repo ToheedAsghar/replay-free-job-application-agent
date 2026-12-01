@@ -148,3 +148,5 @@ def test_snapshot_captures_fieldset_legend_for_grouped_fields(tmp_path: Path) ->
     assert all(f.get("legend") == "Are you authorized to work in the United States?" for f in radios)
     # the option labels stay available too
     assert {f["label"] for f in radios} == {"Yes", "No"}
+    # raw option values are exposed so the agent can map label → value (real forms use value="1")
+    assert {f.get("value") for f in radios} == {"Yes", "No"}

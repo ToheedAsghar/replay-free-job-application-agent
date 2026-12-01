@@ -45,6 +45,9 @@ _SNAPSHOT_JS = """() => {
       const legend = fs.querySelector(':scope > legend');
       if (legend) field.legend = legend.innerText.trim();  // question text for grouped controls
     }
+    if ((el.getAttribute('type') || '').toLowerCase() === 'radio') {
+      field.value = el.value;  // raw option value (real forms: value="1", label "Yes")
+    }
     fields.push(field);
   }
   const buttons = Array.from(
