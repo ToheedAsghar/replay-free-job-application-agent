@@ -36,7 +36,7 @@ _SNAPSHOT_JS = """() => {
       name: el.name || '',
       label: labelFor(el),
       // Greenhouse marks required via aria-required, not the HTML required attribute
-      required: !!el.required || el.getAttribute('aria-required') === 'true',
+      required: !!el.required || (el.getAttribute('aria-required') || '').toLowerCase() === 'true',
     };
     const role = el.getAttribute('role');
     if (role) field.role = role;  // role="combobox" identifies custom dropdowns

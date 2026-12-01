@@ -7,6 +7,7 @@ headless chromium against localhost only. No external network.
 from __future__ import annotations
 
 import json
+import logging
 import threading
 import time
 from functools import partial
@@ -21,10 +22,10 @@ from jobagent import config
 from jobagent.baseline.agent_a import (
     BaselineA,
     _button_selector,
+    _llm_visible_snapshot,
     _resolve_radio_value,
     _selector_for,
     _sensitive_key,
-    _without_sensitive,
 )
 from jobagent.browser.session import BrowserSession
 from jobagent.llm.client import LLMClient
@@ -113,8 +114,22 @@ def fill_only_url(tmp_path: Path):
     server.shutdown()
 
 
-def _agent(client: LLMClient, session: BrowserSession, run_id: str, *, limits: RunLimits | None = None) -> BaselineA:
-    return BaselineA(client=client, session=session, profile=config.load_profile(), run_id=run_id, limits=limits)
+def _agent(
+    client: LLMClient,
+    session: BrowserSession,
+    run_id: str,
+    *,
+    limits: RunLimits | None = None,
+    upload_dir: Path | None = None,
+) -> BaselineA:
+    return BaselineA(
+        client=client,
+        session=session,
+        profile=config.load_profile(),
+        run_id=run_id,
+        limits=limits,
+        upload_dir=upload_dir,
+    )
 
 
 def test_baseline_a_fills_mock_form_receives_post_and_meters_every_call(tmp_path: Path, mock_url: str) -> None:
@@ -593,7 +608,7 @@ def test_run_limit_trips_during_sensitive_fill(tmp_path: Path, sensitive_url: st
     assert "max actions per page" in capsys.readouterr().out
 
 
-def test_without_sensitive_strips_legend_grouped_fields() -> None:
+def test_llm_visible_snapshot_strips_legend_grouped_fields() -> None:
     snapshot = {
         "fields": [
             {
@@ -608,7 +623,7 @@ def test_without_sensitive_strips_legend_grouped_fields() -> None:
         ],
         "buttons": [],
     }
-    assert _without_sensitive(snapshot)["fields"] == []
+    assert _llm_visible_snapshot(snapshot)["fields"] == []
 
 
 def test_sensitive_key_uses_word_boundaries() -> None:
@@ -652,7 +667,7 @@ def test_baseline_a_accepts_name_or_id_as_field_alias(tmp_path: Path, mock_url: 
 # ── exit-check findings: aria-required, custom dropdowns, unmounted file input ──
 
 
-def test_baseline_a_fills_fields_marked_only_by_aria_required(tmp_path: Path) -> None:
+def test_baseline_a_fails_gate_when_aria_required_field_is_empty(tmp_path: Path) -> None:
     """Greenhouse marks required via aria-required, not the HTML required attribute."""
     page = """<!doctype html><html><body><form>
       <label for="email">Email</label>
@@ -782,3 +797,206 @@ def test_baseline_a_radio_option_label_aliases_to_group(tmp_path: Path, mock_url
     # no V4 detours: the option label resolves on the first attempt
     assert sdk.chat.completions.create.call_count == 8
     assert mock_app.state.submissions[0]["work_authorization"] == "Yes"
+
+
+# ── review round: chip scoping, alias ambiguity, combobox-only pages ──
+
+from jobagent.baseline.agent_a import _alias_map  # noqa: E402
+
+
+def test_two_unmounting_file_inputs_read_their_own_chips(tmp_path: Path) -> None:
+    """Each file field's read-back must see ITS chip — not the first filename on the page."""
+    page = """<!doctype html><html><body><form>
+      <label for="resume">Resume</label>
+      <input id="resume" name="resume" type="file" aria-required="true"
+             onchange="const n=this.files[0].name; this.insertAdjacentHTML('afterend','<p>'+n+' (Remove)</p>'); this.remove();">
+      <label for="cover_letter">Cover Letter</label>
+      <input id="cover_letter" name="cover_letter" type="file"
+             onchange="const n=this.files[0].name; this.insertAdjacentHTML('afterend','<p>'+n+' (Remove)</p>'); this.remove();">
+      <button type="submit">Submit application</button>
+    </form></body></html>"""
+    (tmp_path / "index.html").write_text(page, encoding="utf-8")
+    handler = partial(SimpleHTTPRequestHandler, directory=str(tmp_path))
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{server.server_address[1]}/index.html"
+    try:
+        run_id = "two-file-chips"
+        # both files inside the agent's allowed upload dir (tmp_path)
+        resume = str(tmp_path / "resume.pdf")
+        Path(resume).write_bytes(b"%PDF-1.4 resume")
+        cover = str(tmp_path / "cover.pdf")
+        Path(cover).write_bytes(b"%PDF-1.4 cover")
+        script = [
+            json.dumps({"action": "upload_file", "field": "Resume", "value": resume}),
+            json.dumps({"action": "upload_file", "field": "Cover Letter", "value": cover}),
+            json.dumps({"action": "click", "field": "Submit application"}),
+        ]
+        client, sdk = _script_client(tmp_path, run_id, script)
+        with BrowserSession(expected_domain="127.0.0.1", allow_submit=False) as session:
+            agent = _agent(client, session, run_id, upload_dir=tmp_path)
+            gate = agent.run(url)
+        assert gate.ok, gate.failed_checks
+        # no V4 detours: each read-back matched its own chip ("name (Remove)" format included)
+        assert sdk.chat.completions.create.call_count == 3
+    finally:
+        server.shutdown()
+
+
+def test_alias_map_rejects_ambiguous_and_covers_all_radio_ids() -> None:
+    index = {
+        "Email": {"kind": "text", "name": "email", "id": "e1"},
+        "Backup email": {"kind": "text", "name": "email", "id": "e2"},  # shared name → ambiguous
+        "Relocate?": {
+            "kind": "radio",
+            "name": "relocate",
+            "ids": ["r1", "r2"],
+            "values": ["Yes", "No"],
+            "labels": ["Yes", "No"],
+        },
+    }
+    aliases = _alias_map(index)
+    assert aliases["e1"] == "Email"
+    assert aliases["e2"] == "Backup email"
+    assert "email" not in aliases  # shared name must NOT silently first-win
+    assert aliases["relocate"] == "Relocate?"
+    assert aliases["r1"] == "Relocate?"  # every option id addresses the group
+    assert aliases["r2"] == "Relocate?"
+    assert aliases["yes"] == "Relocate?"
+
+
+def test_radio_alias_unaffected_by_sensitive_group_ambiguity(tmp_path: Path) -> None:
+    """A sensitive Yes/No group must not block aliasing the non-sensitive Yes/No group."""
+    page = """<!doctype html><html><body><form>
+      <label for="full_name">Full name</label>
+      <input id="full_name" name="full_name" type="text" aria-required="true">
+      <fieldset>
+        <legend>Do you have a disability?</legend>
+        <label><input type="radio" name="disability_q" value="Yes" required> Yes</label>
+        <label><input type="radio" name="disability_q" value="No"> No</label>
+      </fieldset>
+      <fieldset>
+        <legend>Are you authorized to work in the U.S.?</legend>
+        <label><input type="radio" name="auth_q" value="Yes" required> Yes</label>
+        <label><input type="radio" name="auth_q" value="No"> No</label>
+      </fieldset>
+      <button type="submit">Submit application</button>
+    </form></body></html>"""
+    (tmp_path / "index.html").write_text(page, encoding="utf-8")
+    handler = partial(SimpleHTTPRequestHandler, directory=str(tmp_path))
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{server.server_address[1]}/index.html"
+    try:
+        run_id = "sensitive-alias"
+        script = [
+            json.dumps({"action": "fill_text", "field": "Full name", "value": "Jordan Example"}),
+            json.dumps({"action": "check", "field": "Yes", "value": "Yes"}),  # must hit auth, not disability
+            json.dumps({"action": "click", "field": "Submit application"}),
+        ]
+        client, sdk = _script_client(tmp_path, run_id, script)
+        with BrowserSession(expected_domain="127.0.0.1", allow_submit=False) as session:
+            gate = _agent(client, session, run_id).run(url)
+        assert gate.ok, gate.failed_checks  # includes auth="Yes" and code-filled disability="No"
+        assert sdk.chat.completions.create.call_count == 3
+    finally:
+        server.shutdown()
+
+
+def test_combobox_only_page_fails_gate_instead_of_vacuous_pass(tmp_path: Path) -> None:
+    """A page with no drivable fields must report UNKNOWN and fail — never pass with 0 filled."""
+    page = """<!doctype html><html><body><form>
+      <label for="q1">Pick one</label>
+      <input id="q1" role="combobox" aria-haspopup="list" aria-required="true" type="text">
+      <button type="submit">Submit application</button>
+    </form></body></html>"""
+    (tmp_path / "index.html").write_text(page, encoding="utf-8")
+    handler = partial(SimpleHTTPRequestHandler, directory=str(tmp_path))
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{server.server_address[1]}/index.html"
+    try:
+        run_id = "combobox-only"
+        script = [json.dumps({"action": "click", "field": "Submit application"})]
+        client, sdk = _script_client(tmp_path, run_id, script)
+        with BrowserSession(expected_domain="127.0.0.1", allow_submit=False) as session:
+            gate = _agent(client, session, run_id).run(url)
+        assert not gate.ok
+        assert "required_fields_correct" in gate.failed_checks
+        assert sdk.chat.completions.create.call_count == 0  # UNKNOWN stops before any AI call
+    finally:
+        server.shutdown()
+
+
+def test_native_select_with_combobox_role_is_drivable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """role=combobox on a real <select> is the ARIA pattern — must NOT be skipped."""
+    page = """<!doctype html><html><body><form>
+      <label for="full_name">Full name</label>
+      <input id="full_name" name="full_name" type="text" aria-required="true">
+      <label for="auth">Authorized?</label>
+      <select id="auth" name="auth" role="combobox" aria-required="true">
+        <option>Yes</option><option>No</option>
+      </select>
+      <button type="submit">Submit application</button>
+    </form></body></html>"""
+    (tmp_path / "index.html").write_text(page, encoding="utf-8")
+    handler = partial(SimpleHTTPRequestHandler, directory=str(tmp_path))
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{server.server_address[1]}/index.html"
+    try:
+        run_id = "select-combobox"
+        script = [
+            json.dumps({"action": "fill_text", "field": "Full name", "value": "Jordan Example"}),
+            json.dumps({"action": "select_option", "field": "Authorized?", "value": "Yes"}),
+            json.dumps({"action": "click", "field": "Submit application"}),
+        ]
+        import jobagent.baseline.agent_a as agent_mod
+
+        seen: list[dict] = []
+        real_verify = agent_mod.verify_readback
+
+        def spy(**kwargs):
+            seen.append(kwargs)
+            return real_verify(**kwargs)
+
+        monkeypatch.setattr(agent_mod, "verify_readback", spy)
+        client, sdk = _script_client(tmp_path, run_id, script)
+        with BrowserSession(expected_domain="127.0.0.1", allow_submit=False) as session:
+            gate = _agent(client, session, run_id).run(url)
+        assert gate.ok, gate.failed_checks
+        assert sdk.chat.completions.create.call_count == 3
+        selects = [k for k in seen if k.get("action_type") == "select_option"]
+        assert selects, "the native select was never executed (skipped as a custom dropdown?)"
+        assert selects[0]["actual"] == "Yes"
+    finally:
+        server.shutdown()
+
+
+def test_combobox_skip_is_logged_once_per_run(tmp_path: Path, caplog) -> None:
+    page = """<!doctype html><html><body><form>
+      <label for="full_name">Full name</label>
+      <input id="full_name" name="full_name" type="text" aria-required="true">
+      <input id="q1" role="combobox" aria-haspopup="list" aria-required="true" type="text">
+      <button type="submit">Submit application</button>
+    </form></body></html>"""
+    (tmp_path / "index.html").write_text(page, encoding="utf-8")
+    handler = partial(SimpleHTTPRequestHandler, directory=str(tmp_path))
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{server.server_address[1]}/index.html"
+    try:
+        run_id = "log-once"
+        script = [
+            json.dumps({"action": "fill_text", "field": "Full name", "value": "Jordan Example"}),
+            json.dumps({"action": "click", "field": "Submit application"}),
+        ]
+        client, _ = _script_client(tmp_path, run_id, script)
+        with caplog.at_level(logging.WARNING, logger="jobagent.baseline.agent_a"):
+            with BrowserSession(expected_domain="127.0.0.1", allow_submit=False) as session:
+                gate = _agent(client, session, run_id).run(url)
+        assert gate.ok, gate.failed_checks
+        skip_logs = [r for r in caplog.records if "custom-dropdown" in r.message]
+        assert len(skip_logs) == 1, f"expected exactly one skip log, got {len(skip_logs)}"
+    finally:
+        server.shutdown()

@@ -68,6 +68,11 @@ SENSITIVE_MARKERS: dict[str, tuple[str, str]] = {
 }
 
 
+def _is_custom_dropdown(field: dict) -> bool:
+    """react-select-style combobox input — NOT a native <select> carrying the ARIA role."""
+    return str(field.get("role") or "").lower() == "combobox" and field.get("tag") != "select"
+
+
 def _sensitive_key(field_key: str) -> str | None:
     """Map a page field key to its profile['sensitive'] key, or None if not sensitive."""
     low = field_key.lower()
@@ -141,12 +146,9 @@ def build_field_index(snapshot: dict) -> tuple[list[str], dict[str, dict[str, An
     keyed by their text. Returns (keys for validate_ai_output, key → execution entry).
     """
     index: dict[str, dict[str, Any]] = {}
-    skipped_comboboxes: list[str] = []
     for field in snapshot.get("fields", []):
-        if str(field.get("role") or "").lower() == "combobox":
-            # custom dropdowns (react-select etc.) can't be driven yet — edge-cases.md #1
-            skipped_comboboxes.append(str(field.get("label") or field.get("id") or "?"))
-            continue
+        if _is_custom_dropdown(field):
+            continue  # custom dropdowns can't be driven yet — edge-cases.md #1 (logged once in run())
         ftype = field.get("type", "")
         if ftype == "radio":
             name = field.get("name") or field.get("id")
@@ -157,12 +159,15 @@ def build_field_index(snapshot: dict) -> tuple[list[str], dict[str, dict[str, An
                 existing["required"] = existing.get("required") or bool(field.get("required"))
                 existing["values"].append(str(field.get("value", "")))
                 existing["labels"].append(str(field.get("label", "")))
+                option_id = str(field.get("id") or "")
+                if option_id and option_id not in existing["ids"]:
+                    existing["ids"].append(option_id)
                 continue
             key = _unique(field.get("legend") or field.get("label") or name, index)
             index[key] = {
                 "kind": "radio",
                 "name": name,
-                "id": str(field.get("id") or ""),
+                "ids": [str(field.get("id") or "")] if field.get("id") else [],
                 "required": bool(field.get("required")),
                 "selector": f'[name="{_esc(name)}"]',
                 "values": [str(field.get("value", ""))],
@@ -197,38 +202,43 @@ def build_field_index(snapshot: dict) -> tuple[list[str], dict[str, dict[str, An
             "required": False,
             "selector": _button_selector(button),
         }
-    if skipped_comboboxes:
-        logger.warning(
-            "skipping %d custom-dropdown field(s) — known limitation (edge-cases.md #1): %s",
-            len(skipped_comboboxes),
-            ", ".join(skipped_comboboxes),
-        )
     return list(index), index
 
 
 def _alias_map(index: dict[str, dict[str, Any]]) -> dict[str, str]:
-    """casefolded alias → canonical key: label, name, id, and unique option labels all resolve."""
-    aliases: dict[str, str] = {}
+    """casefolded alias → canonical key, only when unambiguous across ALL sources.
+
+    Sources: key itself, name, id, radio option ids, unique radio option labels.
+    Any alias claimed by more than one field is dropped (V1's unambiguous-match rule) —
+    callers scope the index to the keys the LLM actually sees, so sensitive fields
+    cannot create phantom ambiguity.
+    """
+    candidates: dict[str, set[str]] = {}
+
+    def add(alias: Any, key: str) -> None:
+        normalized = str(alias or "").strip().casefold()
+        if normalized:
+            candidates.setdefault(normalized, set()).add(key)
+
     for key, entry in index.items():
-        aliases.setdefault(key.casefold(), key)
-        for part in (entry.get("name"), entry.get("id")):
-            if part:
-                aliases.setdefault(str(part).casefold(), key)
-    # a radio option label ("Yes") addresses its group — only when unambiguous across groups
-    option_labels: dict[str, set[str]] = {}
-    for key, entry in index.items():
+        add(key, key)
+        add(entry.get("name"), key)
+        add(entry.get("id"), key)
+        for option_id in entry.get("ids") or []:
+            add(option_id, key)
         if entry.get("kind") == "radio":
-            for label in entry.get("labels", []):
-                if str(label).strip():
-                    option_labels.setdefault(str(label).casefold(), set()).add(key)
-    for label, keys in option_labels.items():
-        if len(keys) == 1:
-            aliases.setdefault(label, next(iter(keys)))
-    return aliases
+            for label in entry.get("labels") or []:
+                add(label, key)
+    return {alias: next(iter(keys)) for alias, keys in candidates.items() if len(keys) == 1}
 
 
 def _submit_found(snapshot: dict) -> bool:
     return any(SUBMIT_LIKE.search(b.get("text", "")) for b in snapshot.get("buttons", []))
+
+
+def _has_drivable(index: dict[str, dict[str, Any]]) -> bool:
+    """Any non-button field the agent could actually fill (comboboxes excluded)."""
+    return any(entry["kind"] != "button" for entry in index.values())
 
 
 def _field_is_sensitive(field: dict) -> bool:
@@ -239,16 +249,12 @@ def _field_is_sensitive(field: dict) -> bool:
     return False
 
 
-def _without_sensitive(snapshot: dict) -> dict:
-    """Snapshot fields the LLM must not see: sensitive questions (V6 constraint) and
+def _llm_visible_snapshot(snapshot: dict) -> dict:
+    """Snapshot fields the LLM may see: no sensitive questions (V6 constraint) and no
     custom-dropdown comboboxes it cannot drive (edge-cases.md #1)."""
     return {
         **snapshot,
-        "fields": [
-            f
-            for f in snapshot.get("fields", [])
-            if not _field_is_sensitive(f) and str(f.get("role") or "").lower() != "combobox"
-        ],
+        "fields": [f for f in snapshot.get("fields", []) if not _field_is_sensitive(f) and not _is_custom_dropdown(f)],
     }
 
 
@@ -300,7 +306,7 @@ class BaselineA:
             f"Profile: {json.dumps(llm_profile)}"
         )
         user = (
-            f"Form snapshot: {json.dumps(_without_sensitive(snapshot))}\n"
+            f"Form snapshot: {json.dumps(_llm_visible_snapshot(snapshot))}\n"
             f"Already filled: {json.dumps(visible_filled)}\n"
             f"Next: {hint}"
         )
@@ -335,20 +341,25 @@ class BaselineA:
                 selector,
             )
         if kind == "file":
+            # mounted → the input's own value (empty stays empty — no cross-field fallback);
+            # unmounted (Greenhouse swaps in a chip) → the leaf labeled with THIS file's name,
+            # which also matches widget labels like "resume.pdf (Remove)"
+            basename = Path(str(value)).name if value else ""
             return page.evaluate(
-                r"""s => {
-                    const el = document.querySelector(s);
-                    if (el && el.value) return el.value;
-                    // Greenhouse unmounts the input after selection; the widget chip shows the name
+                """arg => {
+                    const el = document.querySelector(arg.sel);
+                    if (el) return el.value;
+                    if (!arg.name) return '';
+                    const want = arg.name.toLowerCase();
                     for (const node of document.querySelectorAll('p, span, div, li')) {
                         if (node.children.length === 0) {
                             const t = (node.textContent || '').trim();
-                            if (/^[\w\-. ()]+\.(pdf|docx?|txt|rtf)$/i.test(t)) return t;
+                            if (t.toLowerCase().startsWith(want)) return t;
                         }
                     }
                     return '';
                 }""",
-                selector,
+                {"sel": selector, "name": basename},
             )
         if kind == "select":
             # selected option's visible text — matches what snapshot.options and the LLM see
@@ -460,7 +471,8 @@ class BaselineA:
         except (json.JSONDecodeError, TypeError):
             parsed = None
         if isinstance(parsed, dict) and isinstance(parsed.get("field"), str):
-            resolved = _alias_map(index).get(parsed["field"].casefold(), parsed["field"])
+            visible = {k: index[k] for k in keys}  # V6 defense-in-depth: sensitive keys never alias
+            resolved = _alias_map(visible).get(parsed["field"].casefold(), parsed["field"])
             if resolved != parsed["field"]:
                 parsed["field"] = resolved
                 raw = json.dumps(parsed)
@@ -535,7 +547,7 @@ class BaselineA:
             if kind != "file":
                 raise ValueError(f"upload_file is not valid for {kind} field {action['field']!r}")
             page.set_input_files(selector, str(value), timeout=10_000)
-            verify_readback(action_type="upload_file", intended=str(value), actual=self._read(entry))
+            verify_readback(action_type="upload_file", intended=str(value), actual=self._read(entry, str(value)))
 
     # ── final verification + gate ────────────────────────────────────────
 
@@ -558,7 +570,7 @@ class BaselineA:
                 if kind == "checkbox":
                     verify_readback(action_type="check", intended="checked", actual=self._read(entry))
                 elif kind == "file":
-                    actual = self._read(entry)
+                    actual = self._read(entry, filled[key])
                     if expected is None:
                         if not actual.strip():
                             raise ValidationError("V2", "no file selected on final read-back")
@@ -616,6 +628,13 @@ class BaselineA:
         last_snapshot = self.session.snapshot()
         last_url = self.session.page.url
         index: dict[str, dict[str, Any]] = {}
+        skipped = [f for f in last_snapshot.get("fields", []) if _is_custom_dropdown(f)]
+        if skipped:
+            logger.warning(
+                "skipping %d custom-dropdown field(s) — known limitation (edge-cases.md #1): %s",
+                len(skipped),
+                ", ".join(str(f.get("label") or f.get("id") or "?") for f in skipped),
+            )
 
         try:
             for _ in range(self.max_steps):
@@ -634,7 +653,9 @@ class BaselineA:
                     required_remaining=len(missing),
                     submit_found=_submit_found(snapshot),
                     page_advanced=page_advanced,
-                    recognizable=bool(snapshot.get("fields")),
+                    # combobox-only pages (nothing drivable, nothing filled) → UNKNOWN, never a
+                    # vacuous pass; a page whose fields unmounted AFTER filling stays recognizable
+                    recognizable=_has_drivable(index) or bool(filled),
                 )
                 if state is PageState.UNKNOWN:
                     break
@@ -705,11 +726,14 @@ class BaselineA:
             return GateResult(ok=False, failed_checks=(f"run_limit:{exc.check}",))
 
         if verified is None:
-            # exited without a clean verify (early click, blocked click, step cap) —
+            # exited without a clean verify (early click, blocked click, step cap, UNKNOWN) —
             # the form is still on screen in those cases, so re-read it now
             keys, index = build_field_index(last_snapshot)
             required = [k for k in keys if index[k]["required"] and index[k]["kind"] != "button"]
-            verified = not self._final_problems(index, filled, required)
+            if not _has_drivable(index):
+                verified = False  # nothing on this page could be filled — never a vacuous pass
+            else:
+                verified = not self._final_problems(index, filled, required)
         gate = success_gate(
             required_fields_correct=verified,
             submit_found=_submit_found(last_snapshot),
