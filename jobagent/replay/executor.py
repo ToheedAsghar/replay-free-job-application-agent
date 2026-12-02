@@ -13,10 +13,10 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
 
-from jobagent.baseline.agent_a import CANONICAL_FIELDS, build_field_index
+from jobagent.baseline.agent_a import build_field_index
+from jobagent.browser.dom import esc, kind_for, radio_label, read_field, resolve_radio_value
 from jobagent.browser.session import BrowserSession
 from jobagent.recorder import PlaybookStore, ats_family
 from jobagent.recorder.builder import SelectorStrategy
@@ -67,113 +67,72 @@ class ReplayExecutor:
         self.context = dict(context or {})
         self.matcher = matcher
 
-    # ── DOM read-back (mirrors the V2 reads the recorder's actions were verified with) ──
-
-    def _read(self, entry: dict[str, Any], value: str | None = None) -> str:
-        kind = entry["kind"]
-        selector = entry["selector"]
-        page = self.session.page
-        if kind == "radio":
-            if value is not None:
-                selector = f'{selector}[value="{value}"]'
-            return page.evaluate(
-                """s => {
-                    const el = document.querySelector(s);
-                    if (!el || !el.checked) return '';
-                    const lab = el.labels && el.labels[0] ? el.labels[0].innerText.trim() : '';
-                    return lab || el.value;
-                }""",
-                selector,
-            )
-        if kind == "checkbox":
-            return page.evaluate(
-                "s => { const el = document.querySelector(s); return el && el.checked ? 'checked' : 'unchecked'; }",
-                selector,
-            )
-        if kind == "file":
-            basename = Path(str(value)).name if value else ""
-            return page.evaluate(
-                """arg => {
-                    const el = document.querySelector(arg.sel);
-                    if (el) return el.value;
-                    if (!arg.name) return '';
-                    const want = arg.name.toLowerCase();
-                    for (const node of document.querySelectorAll('p, span, div, li')) {
-                        if (node.children.length === 0) {
-                            const t = (node.textContent || '').trim();
-                            if (t.toLowerCase().startsWith(want)) return t;
-                        }
-                    }
-                    return '';
-                }""",
-                {"sel": selector, "name": basename},
-            )
-        if kind == "select":
-            return page.evaluate(
-                """s => {
-                    const el = document.querySelector(s);
-                    if (!el) return '';
-                    const opt = el.options[el.selectedIndex];
-                    return opt ? (opt.textContent || '').trim() : '';
-                }""",
-                selector,
-            )
-        return page.evaluate("s => { const el = document.querySelector(s); return el ? el.value : ''; }", selector)
-
-    @staticmethod
-    def _kind_for(key: str) -> str:
-        path = CANONICAL_FIELDS.get(key.lower())
-        return "phone" if path == ("standard", "phone") else "text"
-
     # ── execution ─────────────────────────────────────────────────────────
+
+    def _verify_only(self, field: str, action: str, value: str, entry: dict[str, Any]) -> None:
+        """V2 compare half — also used by the final re-read pass."""
+        kind = entry["kind"]
+        if action == "fill_text":
+            verify_readback(
+                action_type="fill_text",
+                intended=str(value),
+                actual=read_field(self.session.page, entry),
+                kind=kind_for(field),
+            )
+        elif action == "upload_file":
+            verify_readback(
+                action_type="upload_file",
+                intended=str(value),
+                actual=read_field(self.session.page, entry, str(value)),
+            )
+        elif action == "select_option":
+            verify_readback(
+                action_type="select_option",
+                intended=str(value),
+                actual=read_field(self.session.page, entry),
+            )
+        elif action == "check" and kind == "radio":
+            resolved = resolve_radio_value(entry, str(value))
+            verify_readback(
+                action_type="select_option",
+                intended=radio_label(entry, resolved),
+                actual=read_field(self.session.page, entry, resolved),
+            )
+        elif action == "check":
+            verify_readback(action_type="check", intended="checked", actual=read_field(self.session.page, entry))
+        elif action == "uncheck":
+            verify_readback(action_type="check", intended="unchecked", actual=read_field(self.session.page, entry))
 
     def _execute_and_verify(self, field: str, action: str, value: str, entry: dict[str, Any], selector: str) -> None:
         page = self.session.page
         kind = entry["kind"]
         if action == "fill_text":
             page.fill(selector, str(value))
-            verify_readback(
-                action_type="fill_text",
-                intended=str(value),
-                actual=self._read(entry),
-                kind=self._kind_for(field),
-            )
         elif action == "upload_file":
             page.set_input_files(selector, str(value), timeout=10_000)
-            verify_readback(action_type="upload_file", intended=str(value), actual=self._read(entry, str(value)))
         elif action == "select_option":
             if str(value) in entry.get("options", []):
                 page.select_option(selector, label=str(value))
             else:
                 page.select_option(selector, value=str(value))
-            verify_readback(action_type="select_option", intended=str(value), actual=self._read(entry))
-        elif action in ("check", "uncheck"):
-            if kind == "radio":
-                if action != "check":
-                    raise ValidationError("V2", f"{field}: uncheck is not valid for a radio group")
-                page.check(selector, timeout=5_000)
-                # compare in the recorded convention: label if the value looks like one, else raw value
-                actual_label = self._read(entry, str(value))
-                labels = [str(label) for label in entry.get("labels", [])]
-                actual = actual_label if str(value) in labels else self._raw_radio_value(selector)
-                verify_readback(action_type="select_option", intended=str(value), actual=actual)
-            elif kind == "checkbox":
-                if action == "check":
-                    page.check(selector)
-                    verify_readback(action_type="check", intended="checked", actual=self._read(entry))
-                else:
-                    page.uncheck(selector)
-                    verify_readback(action_type="check", intended="unchecked", actual=self._read(entry))
-            else:
-                raise ValidationError("V2", f"{field}: {action} is not valid for a {kind} field")
+        elif action == "check" and kind == "radio":
+            # group-level by nature: scope the FRESH snapshot entry by the resolved option
+            resolved = resolve_radio_value(entry, str(value))
+            option_selector = f'{entry["selector"]}[value="{esc(resolved)}"]'
+            if page.locator(option_selector).count() != 1:
+                raise ValidationError("V2", f"{field}: radio option {resolved!r} is missing or ambiguous")
+            page.check(option_selector, timeout=5_000)
+        elif action == "check":
+            if kind != "checkbox":
+                raise ValidationError("V2", f"{field}: check is not valid for a {kind} field")
+            page.check(selector)
+        elif action == "uncheck":
+            if kind != "checkbox":
+                raise ValidationError("V2", f"{field}: uncheck is not valid for a {kind} field")
+            page.uncheck(selector)
         else:
             raise ValidationError("V2", f"{field}: replay does not execute action {action!r}")
-
-    def _raw_radio_value(self, selector: str) -> str:
-        return self.session.page.evaluate(
-            "s => { const el = document.querySelector(s); return el && el.checked ? el.value : ''; }",
-            selector,
-        )
+        self._verify_only(field, action, value, entry)
 
     # ── routing ───────────────────────────────────────────────────────────
 
@@ -182,20 +141,27 @@ class ReplayExecutor:
         """First recorded strategy that matches the page (promotion already ranked them)."""
         for strategy in strategies:
             try:
-                if page.locator(strategy.selector).count() > 0:
+                # exactly one match: an ambiguous selector would hit Playwright's
+                # strict mode on execute, so fall through to the next candidate
+                if page.locator(strategy.selector).count() == 1:
                     return strategy
             except Exception:  # noqa: BLE001 — a malformed selector falls through to the next candidate
                 continue
         return None
 
     @staticmethod
-    def _match_entry(step_field: str, index: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
-        """Per-field routing: exact key match, then name/id tolerance."""
+    def _match_entry(step_field: str, index: dict[str, dict[str, Any]]) -> tuple[str, dict[str, Any]] | None:
+        """Per-field routing: exact key match, then name/id tolerance.
+
+        Returns the PAGE's key with the entry — filled-tracking must use the
+        matched key, not the playbook's, or the fall-through loop double-fills
+        or reports a filled field as unfilled.
+        """
         if step_field in index:
-            return index[step_field]
-        for entry in index.values():
+            return step_field, index[step_field]
+        for key, entry in index.items():
             if step_field in (entry.get("name"), entry.get("id")) or step_field in (entry.get("ids") or []):
-                return entry
+                return key, entry
         return None
 
     # ── the run ───────────────────────────────────────────────────────────
@@ -217,22 +183,29 @@ class ReplayExecutor:
         for step in playbook.steps:
             if step.action == "click":
                 continue  # replay is fill-only: Submit handling stays with the run drivers
-            entry = self._match_entry(step.field, index)
-            if entry is None:
+            match = self._match_entry(step.field, index)
+            if match is None:
                 continue  # field not on this form — per-field routing, playbook may be a superset
-            strategy = self._resolve_strategies(self.session.page, step.strategies)
-            if strategy is None:
-                selectors = ", ".join(s.selector for s in step.strategies) or "(none recorded)"
-                failed.append(f"{step.field}: no recorded selector matched [{selectors}]")
-                continue
+            matched_key, entry = match
+            if entry["kind"] == "radio":
+                # group-level by nature (strict mode would reject it): the fresh
+                # snapshot entry + resolved option is the locator, not the recording
+                selector = entry["selector"]
+            else:
+                strategy = self._resolve_strategies(self.session.page, step.strategies)
+                if strategy is None:
+                    selectors = ", ".join(s.selector for s in step.strategies) or "(none recorded)"
+                    failed.append(f"{matched_key}: no recorded selector matched [{selectors}]")
+                    continue
+                selector = strategy.selector
             try:
-                self._execute_and_verify(step.field, step.action, step.value, entry, strategy.selector)
+                self._execute_and_verify(matched_key, step.action, step.value, entry, selector)
             except Exception as exc:  # noqa: BLE001 — reported per field, the run continues
-                logger.warning("replay failed for %r: %s", step.field, exc)
-                failed.append(f"{step.field} (via {strategy.selector!r}): {exc}")
+                logger.warning("replay failed for %r: %s", matched_key, exc)
+                failed.append(f"{matched_key} (via {selector!r}): {exc}")
                 continue
-            filled.add(step.field)
-            actions.append(ReplayAction(step.field, step.action, step.value, "playbook"))
+            filled.add(matched_key)  # the PAGE's key — see _match_entry
+            actions.append(ReplayAction(matched_key, step.action, step.value, "playbook"))
 
         # remaining required fields: code template → caller's matcher → honest report
         for key in keys:
@@ -257,6 +230,18 @@ class ReplayExecutor:
                 continue
             filled.add(key)
             actions.append(ReplayAction(key, "fill_text", str(answer), source))
+
+        # final V2 re-read of every filled field — catches page-side overwrites
+        # (e.g. auto-fill clobbering earlier fields after an upload)
+        for action in actions:
+            entry = index.get(action.field)
+            if entry is None:
+                continue
+            try:
+                self._verify_only(action.field, action.action, action.value, entry)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("final read-back failed for %r: %s", action.field, exc)
+                failed.append(f"{action.field}: final read-back failed — {exc}")
 
         unfilled = tuple(key for key in keys if key in index and index[key].get("required") and key not in filled)
         return ReplayResult(family, tuple(actions), tuple(failed), unfilled)

@@ -9,6 +9,7 @@ fuzzy matching for saved answers.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from string import Formatter
 
 # deterministic markers that route a page question to a profile template key
 _QUESTION_MARKERS: dict[str, tuple[str, ...]] = {
@@ -29,11 +30,16 @@ class FreeTextTemplates:
         a placeholder (role/company) is missing from the context — the caller then
         reports the field honestly instead of writing a broken string."""
         normalized = " ".join(question.casefold().split())
+        values = dict(context or {})
         for key, template in self._templates.items():
             markers = _QUESTION_MARKERS.get(key, (key.replace("_", " "),))
             if any(marker in normalized for marker in markers):
+                used = {name for _, name, _, _ in Formatter().parse(template) if name}
+                # a blank/missing placeholder would render a broken sentence — decline
+                if any(not str(values.get(name, "")).strip() for name in used):
+                    return None
                 try:
-                    return template.format(**(context or {}))
+                    return template.format(**values)
                 except KeyError:
                     return None
         return None

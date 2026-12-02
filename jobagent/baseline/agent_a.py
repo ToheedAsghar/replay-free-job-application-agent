@@ -22,6 +22,14 @@ from typing import Any
 from urllib.parse import urlparse
 from uuid import uuid4
 
+from jobagent.browser.dom import (
+    CANONICAL_FIELDS,
+)
+from jobagent.browser.dom import esc as _esc
+from jobagent.browser.dom import kind_for as _kind_for_impl
+from jobagent.browser.dom import radio_label as _radio_label
+from jobagent.browser.dom import read_field
+from jobagent.browser.dom import resolve_radio_value as _resolve_radio_value
 from jobagent.browser.session import SUBMIT_LIKE, BrowserSession, SubmitBlockedError
 from jobagent.config import REPO_ROOT, load_profile
 from jobagent.llm.client import LLMClient
@@ -40,13 +48,6 @@ from jobagent.validation.verify import (
 logger = logging.getLogger(__name__)
 
 # canonical page label (lowercased) → profile path, for the gate's correctness check
-CANONICAL_FIELDS = {
-    "full name": ("standard", "full_name"),
-    "email": ("standard", "email"),
-    "phone": ("standard", "phone"),
-    "city": ("standard", "city"),
-}
-
 # Sensitive categories (specs/validation.md amendment (a); V6 text lands Phase 2, the
 # constraint applies from Phase 1 on): answered ONLY from profile["sensitive"] by code.
 # Word-boundary patterns: bare substring "race" would match inside "trace", etc.
@@ -82,11 +83,6 @@ def _sensitive_key(field_key: str) -> str | None:
     return None
 
 
-def _esc(value: str) -> str:
-    """Escape a value for use inside a double-quoted CSS attribute/selector string."""
-    return value.replace("\\", "\\\\").replace('"', '\\"')
-
-
 def _unique(key: str, index: dict[str, dict[str, Any]]) -> str:
     if key not in index:
         return key
@@ -117,26 +113,6 @@ def _button_selector(button: dict[str, Any]) -> str:
         f'input[type="submit"][aria-label="{esc}"], input[type="button"][aria-label="{esc}"], '
         f'input[type="image"][alt="{esc}"]'
     )
-
-
-def _resolve_radio_value(entry: dict[str, Any], given: str) -> str:
-    """Map a given value-or-label onto the option's real value attribute (fast, no DOM wait)."""
-    values = [str(v) for v in entry.get("values", [])]
-    labels = [str(lab) for lab in entry.get("labels", [])]
-    if given in values:
-        return given
-    for value, label in zip(values, labels):
-        if label and given == label:
-            return value
-    raise ValueError(f"radio value {given!r} not in options: {'/'.join(values)}")
-
-
-def _radio_label(entry: dict[str, Any], value: str) -> str:
-    """Human label for an option value (falls back to the value itself)."""
-    for v, label in zip(entry.get("values", []), entry.get("labels", [])):
-        if str(v) == value:
-            return str(label) or value
-    return value
 
 
 def build_field_index(snapshot: dict) -> tuple[list[str], dict[str, dict[str, Any]]]:
@@ -317,67 +293,12 @@ class BaselineA:
     # ── DOM helpers ──────────────────────────────────────────────────────
 
     def _read(self, entry: dict[str, Any], value: str | None = None) -> str:
-        kind = entry["kind"]
-        selector = entry["selector"]
-        page = self.session.page
-        if kind == "radio":
-            if value is not None:
-                selector = f'{selector}[value="{_esc(value)}"]'
-            # return the option's label (human meaning), not the raw value attribute
-            return page.evaluate(
-                """s => {
-                    const el = document.querySelector(s);
-                    if (!el || !el.checked) return '';
-                    const lab = el.labels && el.labels[0] ? el.labels[0].innerText.trim() : '';
-                    return lab || el.value;
-                }""",
-                selector,
-            )
-        if kind == "button":
-            return ""
-        if kind == "checkbox":
-            return page.evaluate(
-                "s => { const el = document.querySelector(s); return el && el.checked ? 'checked' : 'unchecked'; }",
-                selector,
-            )
-        if kind == "file":
-            # mounted → the input's own value (empty stays empty — no cross-field fallback);
-            # unmounted (Greenhouse swaps in a chip) → the leaf labeled with THIS file's name,
-            # which also matches widget labels like "resume.pdf (Remove)"
-            basename = Path(str(value)).name if value else ""
-            return page.evaluate(
-                """arg => {
-                    const el = document.querySelector(arg.sel);
-                    if (el) return el.value;
-                    if (!arg.name) return '';
-                    const want = arg.name.toLowerCase();
-                    for (const node of document.querySelectorAll('p, span, div, li')) {
-                        if (node.children.length === 0) {
-                            const t = (node.textContent || '').trim();
-                            if (t.toLowerCase().startsWith(want)) return t;
-                        }
-                    }
-                    return '';
-                }""",
-                {"sel": selector, "name": basename},
-            )
-        if kind == "select":
-            # selected option's visible text — matches what snapshot.options and the LLM see
-            return page.evaluate(
-                """s => {
-                    const el = document.querySelector(s);
-                    if (!el) return '';
-                    const opt = el.options[el.selectedIndex];
-                    return opt ? (opt.textContent || '').trim() : '';
-                }""",
-                selector,
-            )
-        return page.evaluate("s => { const el = document.querySelector(s); return el ? el.value : ''; }", selector)
+        """V2 read-back — shared implementation in jobagent.browser.dom (with replay)."""
+        return read_field(self.session.page, entry, value)
 
     @staticmethod
     def _kind_for(key: str) -> str:
-        path = CANONICAL_FIELDS.get(key.lower())
-        return "phone" if path == ("standard", "phone") else "text"
+        return _kind_for_impl(key)
 
     def _expected(self, key: str, entry: dict[str, Any]) -> str | None:
         """Profile-expected value for a field; None = no fixed answer (presence only)."""

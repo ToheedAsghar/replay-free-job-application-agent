@@ -31,8 +31,8 @@ PAGE = """<!doctype html><html><body><form>
   <select id="auth" name="auth" aria-required="true"><option>Yes</option><option>No</option></select>
   <fieldset>
     <legend>Relocate?</legend>
-    <label><input type="radio" name="relocate" value="Yes" required> Yes</label>
-    <label><input type="radio" name="relocate" value="No"> No</label>
+    <label><input type="radio" name="relocate" value="1" required> Yes</label>
+    <label><input type="radio" name="relocate" value="0"> No</label>
   </fieldset>
   <label for="custom_q">What is your favorite color?</label>
   <input id="custom_q" name="custom_q" type="text" aria-required="true">
@@ -79,7 +79,7 @@ def _recorded_playbook(url: str, resume: Path) -> tuple[str, dict]:
         ("Email", "fill_text", "jordan.example@example.com", '[id="email"]', "css"),
         ("Resume", "upload_file", str(resume), '[id="resume"]', "css"),
         ("Authorized?", "select_option", "Yes", '[id="auth"]', "css"),
-        ("Relocate?", "check", "Yes", '[name="relocate"][value="Yes"]', "name"),
+        ("Relocate?", "check", "Yes", '[name="relocate"]', "name"),  # group-level, value is the label
     ]
     for field, action, value, selector, selector_type in steps:
         builder.record_success(
@@ -143,6 +143,8 @@ def test_replay_fills_learned_and_template_fields_with_zero_llm(
     # the page is actually filled (read-back truth, not just the log)
     assert session.page.input_value("#full_name") == "Jordan Example"
     assert session.page.input_value("#custom_q") == "Blue"
+    # label "Yes" resolved to the DOM value="1" and the correct option is checked
+    assert session.page.locator('[name="relocate"][value="1"]').is_checked()
 
 
 def test_replay_is_deterministic_across_runs(
@@ -203,3 +205,125 @@ def test_free_text_templates_render_or_decline() -> None:
     assert templates.answer_for("Why this role?", {}) is None
     # no marker → None
     assert templates.answer_for("Describe your greatest weakness", context) is None
+
+
+def test_replay_name_id_fallback_fills_matched_key_without_overwrite(sessions, tmp_path: Path) -> None:
+    """Playbook key ("email") ≠ page key ("Work Email"): fill once, never re-fill."""
+    page = """<!doctype html><html><body><form>
+      <label for="e">Work Email</label>
+      <input id="e" name="email" type="text" aria-required="true">
+      <button type="submit">Submit application</button>
+    </form></body></html>"""
+    (tmp_path / "index.html").write_text(page, encoding="utf-8")
+    handler = partial(SimpleHTTPRequestHandler, directory=str(tmp_path))
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{server.server_address[1]}/index.html"
+    try:
+        with BrowserSession(expected_domain="127.0.0.1") as session:
+            session.goto(url)
+            snapshot = session.snapshot()
+        family = ats_family(url, snapshot)
+        builder = PlaybookBuilder(family)
+        builder.record_success(
+            field="email",  # name-keyed in the playbook…
+            action="fill_text",
+            value="x@y.z",
+            selector='[name="email"]',
+            selector_type="name",
+            verified=True,
+        )
+        store = PlaybookStore(root=tmp_path / "store")
+        store.save(builder.build())
+
+        # a greedy matcher must NOT overwrite the playbook-filled field
+        session = sessions(expected_domain="127.0.0.1")
+        result = ReplayExecutor(
+            session=session,
+            store=store,
+            templates=_templates(),
+            context={"role": "R", "company": "C"},
+            matcher=lambda question: "OVERWRITE",
+        ).run(url)
+        assert result.ok, (result.failed, result.unfilled)
+        assert "Work Email" not in result.unfilled  # matched key is tracked as filled
+        assert session.page.input_value("#e") == "x@y.z"  # not clobbered by the matcher
+        assert result.actions[0].field == "Work Email"  # log carries the page's key
+    finally:
+        server.shutdown()
+
+
+def test_replay_ambiguous_strategy_falls_through_to_unique_one(sessions, form_url: str, tmp_path: Path) -> None:
+    """Strategy #1 matching several elements must not win over a unique strategy #2."""
+    resume = tmp_path / "resume.pdf"
+    resume.write_bytes(b"%PDF-1.4")
+    family, playbook = _recorded_playbook(form_url, resume)
+    full_name = next(step for step in playbook.steps if step.field == "Full name")
+    full_name.strategies = [
+        SelectorStrategy("css", '[type="text"]', 9),  # matches several inputs on the page
+        SelectorStrategy("css", '[id="full_name"]', 1),  # unique — must be the one used
+    ]
+    store = PlaybookStore(root=tmp_path / "store")
+    store.save(playbook)
+
+    session = sessions(expected_domain="127.0.0.1")
+    result = _executor(session, store, matcher=lambda q: "Blue").run(form_url)
+    assert result.ok, (result.failed, result.unfilled)
+    assert session.page.input_value("#full_name") == "Jordan Example"
+
+
+def test_replay_final_read_back_catches_auto_fill_overwrite(sessions, tmp_path: Path) -> None:
+    """A page-side clobber after a fill (auto-fill after upload) fails the final V2 pass."""
+    page = """<!doctype html><html><body><form>
+      <label for="full_name">Full name</label>
+      <input id="full_name" name="full_name" type="text" aria-required="true">
+      <label for="resume">Resume</label>
+      <input id="resume" name="resume" type="file" aria-required="true"
+             onchange="document.getElementById('full_name').value=''">
+      <button type="submit">Submit application</button>
+    </form></body></html>"""
+    (tmp_path / "index.html").write_text(page, encoding="utf-8")
+    handler = partial(SimpleHTTPRequestHandler, directory=str(tmp_path))
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{server.server_address[1]}/index.html"
+    try:
+        resume = tmp_path / "resume.pdf"
+        resume.write_bytes(b"%PDF-1.4")
+        with BrowserSession(expected_domain="127.0.0.1") as session:
+            session.goto(url)
+            snapshot = session.snapshot()
+        family = ats_family(url, snapshot)
+        builder = PlaybookBuilder(family)
+        # fill first, upload second — the upload wipes Full name on this page
+        builder.record_success(
+            field="Full name",
+            action="fill_text",
+            value="Jordan Example",
+            selector='[id="full_name"]',
+            selector_type="css",
+            verified=True,
+        )
+        builder.record_success(
+            field="Resume",
+            action="upload_file",
+            value=str(resume),
+            selector='[id="resume"]',
+            selector_type="css",
+            verified=True,
+        )
+        store = PlaybookStore(root=tmp_path / "store")
+        store.save(builder.build())
+
+        result = _executor(sessions(expected_domain="127.0.0.1"), store).run(url)
+        assert not result.ok
+        assert any("Full name" in entry and "final read-back" in entry for entry in result.failed)
+    finally:
+        server.shutdown()
+
+
+def test_free_text_templates_decline_blank_context_values() -> None:
+    templates = FreeTextTemplates(load_profile()["templates"])
+    # template renders, but the used value is blank → None, never "I want to join  because…"
+    assert templates.answer_for("Why do you want to work here?", {"company": ""}) is None
+    assert templates.answer_for("Why this role?", {"role": " "}) is None
