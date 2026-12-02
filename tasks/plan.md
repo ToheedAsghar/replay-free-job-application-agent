@@ -103,12 +103,12 @@ PRs 1–3 of 8 are merged: `specs/validation.md` (V1–V4 + V8), pinned deps + `
 
 Context: `docs/plan.md` (Phase 2, Key mechanics, Demo scenarios, Research doc). Single-copy rule unchanged: validation rule text lives only in `specs/validation.md`. One branch + one PR per task; TDD; paste `make lint` + `make test` into every PR description. **Phase 3 must start by 2026-12-03 02:27 PKT.**
 
-- [ ] **Task 7: `add-v5-v7-validation-spec`** — V5 (save-only-validated), V6 (sensitive fixed answers), V7 (matcher safety) rule text into `specs/validation.md`, replacing the *Staging notes* section.
+- [x] **Task 7: `add-v5-v7-validation-spec`** — V5 (save-only-validated), V6 (sensitive fixed answers), V7 (matcher safety) rule text into `specs/validation.md`, replacing the *Staging notes* section.
   - *Acceptance criteria:*
-    - [ ] V5: only answers that passed validation may be persisted to memory/playbooks; a failed V1 answer never reaches storage (storage diff asserted when the store lands)
-    - [ ] V6: codifies review amendment (a) — gender, race, disability, veteran status, salary, how-did-you-hear, LGBTQ, pronouns, criminal record/conviction answered only from fixed profile values; the AI is never asked for them and AI output for them is never accepted
-    - [ ] V7: matcher safety — minimum score **0.82 as a starting guess tuned with tests** (amendment (b)), guard keywords, opposite pairs (authorized-to-work ↔ require-sponsorship, relocate ↔ no-relocate, veteran ↔ not)
-    - [ ] *Staging notes* section removed (no "no rule text exists yet" claim remains); V1–V4 + V8 and the amendments untouched; no rule text added anywhere else
+    - [x] V5: only answers that passed validation may be persisted to memory/playbooks; a failed V1 answer never reaches storage (storage diff asserted when the store lands)
+    - [x] V6: codifies review amendment (a) — gender, race, disability, veteran status, salary, how-did-you-hear, LGBTQ, pronouns, criminal record/conviction answered only from fixed profile values; the AI is never asked for them and AI output for them is never accepted
+    - [x] V7: matcher safety — minimum score **0.82 as a starting guess tuned with tests** (amendment (b)), guard keywords, opposite pairs (authorized-to-work ↔ require-sponsorship, relocate ↔ no-relocate, veteran ↔ not)
+    - [x] *Staging notes* section removed (no "no rule text exists yet" claim remains); V1–V4 + V8 and the amendments untouched; no rule text added anywhere else
   - *Verification:* read-through vs `docs/plan.md` Phase 2 + spec amendments; full `make lint` + `make test`
   - *Dependencies:* none (spec first, mirroring Phase 1 PR 1)
   - *Files:* `specs/validation.md`

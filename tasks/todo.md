@@ -40,7 +40,7 @@ Context: tasks/plan.md · PRs 1–3 merged · one branch + one PR per task · us
 
 Context: tasks/plan.md · one branch + one PR per task · user approves every merge · TDD · paste `make lint` + `make test` into every PR description. **Phase 3 starts by 2026-12-03 02:27 PKT.**
 
-- [ ] **Task 7: add-v5-v7-validation-spec** — V5/V6/V7 rule text into `specs/validation.md`, staging notes removed; spec first
+- [x] **Task 7: add-v5-v7-validation-spec** — V5/V6/V7 rule text into `specs/validation.md`, staging notes removed; spec first
   - Deps: none · Scope: S · AC + verification: tasks/plan.md
 - [ ] **Task 8: add-recorder-and-playbook-store** — per-field playbook + per-selector-type success counters + fingerprint + gitignored store; V5 storage-diff test
   - Deps: Task 7 · Scope: M

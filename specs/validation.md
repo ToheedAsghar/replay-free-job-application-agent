@@ -2,7 +2,7 @@
 
 **Single-copy statement:** the V1–V8 rule text lives only in this file. `docs/plan.md` and `README.md` link here; neither (nor any other document) duplicates the rules. A rule changes only by editing this file.
 
-**Staging:** this file currently defines **V1–V4 + V8** (Phase 1). V5–V7 are staged for Phase 2 — see *Staging notes* at the end; they have no rule text yet.
+**Staging:** this file defines **V1–V8** — V1–V4 + V8 written in Phase 1; V5–V7 written in Phase 2 (when the matcher and memory store exist).
 
 ## Review amendments (mandatory)
 
@@ -54,6 +54,37 @@ These amendments were required at review and are part of this spec from day one:
 - **Behavior:** **exactly one retry** — the same request is re-sent with the specific error feedback appended (failed check + reason, e.g. "dropdown value `Maybe` not in options: Yes/No"). If the retry also fails → **field-fail**: mark the field as failed, log it, move on. This is the **only** retry system for AI anywhere in the agent; there is no second retry, no exponential backoff, no generic "try again" loop.
 - **Failure mode:** after one retry, the field is failed permanently for this run. It is reported in the run summary. (The Phase 2 self-healing ladder is a separate, also-single-call mechanism for replay failures — it does not add retries to AI answers.)
 
+### V5 — Save-only-validated (persistence gate)
+
+- **ID:** V5
+- **Trigger:** any write to persistent storage — saved answers, playbook entries, memory — at the moment the write is about to happen.
+- **Behavior:** only content that **passed validation** may be persisted:
+  1. an AI answer — only after V1 passed (and V2, for an action that executed);
+  2. a matcher-derived answer — only after the match passed V7's threshold and safety checks;
+  3. a sensitive-category answer — only as a fixed profile value under V6.
+  Everything else (V1/V2 failures, V4 field-fails, sub-threshold matches) exists only in the run log and is never written.
+- **Failure mode:** a persistence attempt carrying unvalidated content is refused by code before the store is touched. The invariant is asserted by a storage-diff test: **a failed V1 answer never reaches memory/playbooks**.
+
+### V6 — Sensitive categories: fixed answers only, never AI
+
+- **ID:** V6
+- **Trigger:** two points — (1) when building anything the AI sees (prompt, snapshot sent for a decision), and (2) when accepting an AI response — for any question in a sensitive category: gender, race, disability, veteran status, salary, how-did-you-hear, LGBTQ, pronouns, criminal record/conviction.
+- **Behavior:**
+  1. **Never asked** — sensitive questions are excluded from what the AI is shown; they are answered by code from fixed test-profile values (`profile["sensitive"]`), and **zero LLM calls** are metered for them.
+  2. **Never accepted** — AI output naming a sensitive field is rejected before use, exactly as if it had failed V1.
+- **Failure mode:** rejected AI output never reaches the page and, under V5, never reaches storage. If a fixed profile value cannot satisfy the field (e.g. the option is absent from the DOM), the field **fails honestly and is reported** — there is no AI fallback for a sensitive answer. (Codifies review amendment (a), which has applied since Phase 1.)
+
+### V7 — Matcher safety (threshold, guard keywords, opposite pairs)
+
+- **ID:** V7
+- **Trigger:** every question-matcher decision — matching a page question to a canonical question or saved answer, and mapping a profile value onto a dropdown option.
+- **Behavior:**
+  1. **Minimum score 0.82** — a match below the threshold is **no match**: the question is treated as new (one metered AI call through V1/V4, then V5). The 0.82 value is a **starting guess that must be tuned with the tests before it is trusted** (amendment (b)); a forced match at any score is forbidden.
+  2. **Guard keywords** — guard words in the question override similarity: they pin the question's meaning, and a match that conflicts with a guard is rejected rather than accepted on score alone.
+  3. **Opposite pairs** — at minimum: authorized-to-work ↔ require-sponsorship, relocate ↔ no-relocate, veteran ↔ not. An answer drawn from one side of a pair can **never** satisfy the other side (a "yes" can never select a sponsorship-required option); a cross-pair attempt is rejected outright and reported.
+  4. **Value → option by meaning** — profile values map to dropdown options through accepted wordings, never raw string equality.
+- **Failure mode:** a sub-threshold, guard-conflicting, or cross-opposite-pair decision is rejected: the question falls back to the new-question path (one metered AI call, V1, then V5) or the field fails — never a silent wrong match.
+
 ### V8 — Run limits and domain check
 
 - **ID:** V8
@@ -64,11 +95,3 @@ These amendments were required at review and are part of this spec from day one:
   3. **Max actions per page** — actions executed on the current page; when exceeded → stop the run and report which limit tripped (prevents action loops on a stuck form).
   4. **Domain check** — before continuing, the browser's current URL must still be on the expected ATS domain; if the browser has **left the expected ATS domain** → stop the run immediately and report it.
 - **Failure mode:** a tripped limit or domain violation **ends the run** with a clear report naming the check (token cap / dollar cap / max actions per page / domain check) and the measured value at the stop. The run is not paused, resumed, or silently continued.
-
-## Staging notes (no rule text)
-
-- **V5 — save-only-validated:** lands in Phase 2, when the memory/playbook store exists. Rule text will state that only answers that passed validation may be persisted.
-- **V6 — sensitive fixed answers:** lands in Phase 2. Will codify review amendment (a): sensitive categories answered only from fixed test-profile values, never AI.
-- **V7 — matcher safety:** lands in Phase 2, when the question matcher exists. Will cover the threshold (0.82 — a starting guess to be tuned with tests, per amendment (b)), guard keywords, and opposite pairs.
-
-No rule text for V5–V7 exists anywhere yet — intentionally. They are written here, in Phase 2, alongside the code that implements them.
