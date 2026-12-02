@@ -37,7 +37,12 @@ def normalize(text: str) -> str:
 
 def negated(text: str) -> bool:
     """True when the text carries a negation marker (after normalization)."""
-    return bool(set(normalize(text).split()) & _NEGATION)
+    return has_negation(normalize(text))
+
+
+def has_negation(normalized_text: str) -> bool:
+    """Negation check on ALREADY-normalized text — no second normalize() pass."""
+    return bool(set(normalized_text.split()) & _NEGATION)
 
 
 def conflicts(left: str, right: str) -> bool:

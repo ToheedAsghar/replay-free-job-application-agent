@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from jobagent.matcher.normalize import negated, normalize, similarity
+from jobagent.matcher.normalize import has_negation, normalize, similarity
 
 # question guards → option words that would contradict the OTHER side of the pair
 _QUESTION_FORBIDDEN: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = ((("authorized",), ("sponsorship", "visa")),)
@@ -27,8 +27,11 @@ def forbidden_options_for(question: str) -> tuple[str, ...]:
 
 
 def _conflict(value_norm: str, option_norm: str) -> bool:
-    """Opposite sides of a pair: negation present on exactly one of value/option."""
-    return negated(value_norm) != negated(option_norm)
+    """Opposite sides of a pair: negation present on exactly one of value/option.
+
+    Inputs are already normalized — uses has_negation to skip the second pass.
+    """
+    return has_negation(value_norm) != has_negation(option_norm)
 
 
 def map_value_to_option(
