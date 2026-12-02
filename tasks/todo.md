@@ -44,7 +44,7 @@ Context: tasks/plan.md · one branch + one PR per task · user approves every me
   - Deps: none · Scope: S · AC + verification: tasks/plan.md
 - [x] **Task 8: add-recorder-and-playbook-store** — per-field playbook + per-selector-type success counters + fingerprint + gitignored store; V5 storage-diff test
   - Deps: Task 7 · Scope: M
-- [ ] **Task 9: add-replay-executor** — per-field routing + free-text templates, 0-LLM replay, determinism (two identical action logs)
+- [x] **Task 9: add-replay-executor** — per-field routing + free-text templates, 0-LLM replay, determinism (two identical action logs)
   - Deps: Task 8 · Scope: M
 - [ ] **Task 10: add-question-matcher** — rapidfuzz + token-set + synonyms, 0.82 tuned via tests, guard words + opposite pairs (V7), real Greenhouse `?questions=true` fixtures; value→option by meaning; sensitive → 0 LLM calls
   - Deps: Tasks 7–8 · Scope: L

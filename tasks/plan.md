@@ -126,13 +126,13 @@ Context: `docs/plan.md` (Phase 2, Key mechanics, Demo scenarios, Research doc). 
   - *Files:* `jobagent/recorder/` (builder, fingerprint, store) + tests — exact split at implementation
   - *Scope:* M
 
-- [ ] **Task 9: `add-replay-executor`** — replay executor: per-field routing incl. free-text templates; zero-LLM for learned fields.
+- [x] **Task 9: `add-replay-executor`** — replay executor: per-field routing incl. free-text templates; zero-LLM for learned fields.
   - *Acceptance criteria:*
-    - [ ] Matching fingerprint → every learned field replays from the playbook with **0 LLM calls** (meter rows prove it)
-    - [ ] Per-field routing: standard fields via playbook; custom questions fall through to the matcher (Task 10) or fail honestly
-    - [ ] Common free-text questions answered from code templates — shown as template, **0 tokens**
-    - [ ] **Determinism:** two replays of the same job produce identical intent/value action logs (asserted)
-    - [ ] A failed replay step reports which field/selector failed — no silent skips
+    - [x] Matching fingerprint → every learned field replays from the playbook with **0 LLM calls** (meter rows prove it)
+    - [x] Per-field routing: standard fields via playbook; custom questions fall through to the matcher (Task 10) or fail honestly
+    - [x] Common free-text questions answered from code templates — shown as template, **0 tokens**
+    - [x] **Determinism:** two replays of the same job produce identical intent/value action logs (asserted)
+    - [x] A failed replay step reports which field/selector failed — no silent skips
   - *Verification:* `pytest` on the replay tests (names at implementation); full `make lint` + `make test`
   - *Dependencies:* Task 8
   - *Files:* `jobagent/replay/` + tests — names at implementation
