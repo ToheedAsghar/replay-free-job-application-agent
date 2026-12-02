@@ -1048,3 +1048,31 @@ def test_post_loop_verify_survives_all_fields_unmounting(tmp_path: Path) -> None
         assert gate.ok, gate.failed_checks
     finally:
         server.shutdown()
+
+
+# ── exit-check prep: recorder wiring (learn-once seam) ──
+
+
+def test_baseline_a_records_verified_actions_to_playbook(tmp_path: Path, mock_url: str) -> None:
+    """Demo 1 mechanic: a full AI run + recorder → per-field playbook (V5: verified only)."""
+    from jobagent.recorder import PlaybookBuilder
+
+    run_id = "record-run"
+    builder = PlaybookBuilder("greenhouse")
+    client, _ = _script_client(tmp_path, run_id, _happy_script())
+    with BrowserSession(expected_domain="127.0.0.1", allow_submit=True) as session:
+        agent = _agent(client, session, run_id)
+        agent.builder = builder
+        gate = agent.run(mock_url)
+    assert gate.ok, gate.failed_checks
+
+    playbook = builder.build()
+    by_field = {step.field: step for step in playbook.steps}
+    assert by_field["Full name"].value == "Jordan Example"
+    assert by_field["Full name"].action == "fill_text"
+    assert by_field["Resume"].action == "upload_file"
+    assert by_field["Are you authorized to work in the United States?"].value == "Yes"
+    # every recorded step carries a strategy with successes (V5: verified-only)
+    assert all(s.successes >= 1 for step in playbook.steps for s in step.strategies)
+    # clicks are never recorded (replay is fill-only)
+    assert all(step.action != "click" for step in playbook.steps)

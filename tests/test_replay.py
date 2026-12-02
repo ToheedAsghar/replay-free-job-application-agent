@@ -390,3 +390,33 @@ def test_replay_checkbox_unrecognized_answer_fails_not_unchecks(sessions, tmp_pa
         assert not session.page.is_checked("#terms")  # never silently unchecked
     finally:
         server.shutdown()
+
+
+# ── exit-check prep: replay runner (python -m jobagent.replay) ──
+
+
+def test_replay_runner_twice_and_identical(tmp_path: Path, form_url: str, capsys) -> None:
+    """python -m jobagent.replay: two runs, 0 meter rows, IDENTICAL logs."""
+    from jobagent.replay.__main__ import main as replay_main
+
+    resume = tmp_path / "resume.pdf"
+    resume.write_bytes(b"%PDF-1.4")
+    family, playbook = _recorded_playbook(form_url, resume)
+    store_root = tmp_path / "store"
+    store = PlaybookStore(root=store_root)
+    store.save(playbook)
+    # the custom question is already known — replay stays at 0 calls and fully ok
+    store.save_answer(
+        question="What is your favorite color?",
+        raw='{"action": "fill_text", "field": "What is your favorite color?", "value": "Blue"}',
+        fields=["What is your favorite color?"],
+    )
+
+    code = replay_main(
+        [form_url, "--store-root", str(store_root), "--no-ask", "--role", "Engineer", "--company", "Acme"]
+    )
+    assert code == 0
+    out = capsys.readouterr().out
+    assert "REPLAY DETERMINISM: IDENTICAL" in out
+    assert "LLM calls during replay: 0" in out
+    assert f"ats_family: {family}" in out

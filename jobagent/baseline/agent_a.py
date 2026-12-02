@@ -34,6 +34,7 @@ from jobagent.browser.session import SUBMIT_LIKE, BrowserSession, SubmitBlockedE
 from jobagent.config import REPO_ROOT, load_profile
 from jobagent.llm.client import LLMClient
 from jobagent.llm.meter import Meter
+from jobagent.recorder import PlaybookBuilder, PlaybookStore, ats_family
 from jobagent.validation import ValidationError
 from jobagent.validation.ai_output import validate_ai_output
 from jobagent.validation.retry import RunGuard, RunLimitExceeded, RunLimits, run_with_one_retry
@@ -81,6 +82,19 @@ def _sensitive_key(field_key: str) -> str | None:
         if re.search(pattern, low):
             return profile_key
     return None
+
+
+def _strategy_type(selector: str) -> str:
+    """Classify a selector string the way the plan's strategy ladder names them."""
+    if selector.startswith("//") or selector.startswith("xpath="):
+        return "xpath"
+    if selector.startswith("[id="):
+        return "css"
+    if selector.startswith("[name="):
+        return "name"
+    if selector.startswith("text=") or selector.startswith("button:"):
+        return "text"
+    return "role+label"
 
 
 def _unique(key: str, index: dict[str, dict[str, Any]]) -> str:
@@ -248,6 +262,7 @@ class BaselineA:
         max_steps: int = 30,
         upload_dir: Path | None = None,
         limits: RunLimits | None = None,
+        builder: PlaybookBuilder | None = None,
     ) -> None:
         self.client = client
         self.session = session
@@ -263,6 +278,7 @@ class BaselineA:
             expected_domain=session.expected_domain,
         )
         self.guard = RunGuard(run_id=self.run_id, meter=client.meter, limits=self.limits)
+        self.builder = builder  # optional: records verified actions into a playbook (learn-once seam)
 
     # ── prompting ────────────────────────────────────────────────────────
 
@@ -469,6 +485,18 @@ class BaselineA:
                 raise ValueError(f"upload_file is not valid for {kind} field {action['field']!r}")
             page.set_input_files(selector, str(value), timeout=10_000)
             verify_readback(action_type="upload_file", intended=str(value), actual=self._read(entry, str(value)))
+        else:
+            raise ValueError(f"unknown action {at!r}")
+        # learn-once seam: only verified actions are recorded (V5)
+        if self.builder is not None and action["action"] != "click":
+            self.builder.record_success(
+                field=action["field"],
+                action=action["action"],
+                value=str(action.get("value") or ""),
+                selector=entry["selector"],
+                selector_type=_strategy_type(entry["selector"]),
+                verified=True,
+            )
 
     # ── final verification + gate ────────────────────────────────────────
 
@@ -678,6 +706,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--run-id", default=None)
     parser.add_argument("--model", default="gpt-4o-mini")
+    parser.add_argument(
+        "--record",
+        action="store_true",
+        help="record verified actions into a playbook and save it after the run (learn-once)",
+    )
     args = parser.parse_args(argv)
 
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
@@ -685,10 +718,16 @@ def main(argv: list[str] | None = None) -> int:
     client = LLMClient(meter=Meter(), run_id=run_id)
     profile = load_profile()
     domain = urlparse(args.url).hostname or ""
+    builder = PlaybookBuilder(ats_family(args.url)) if args.record else None
     with BrowserSession(expected_domain=domain, allow_submit=args.mock) as session:
-        agent = BaselineA(client=client, session=session, profile=profile, model=args.model, run_id=run_id)
+        agent = BaselineA(
+            client=client, session=session, profile=profile, model=args.model, run_id=run_id, builder=builder
+        )
         gate = agent.run(args.url)
     print(f"success gate: ok={gate.ok} failed_checks={list(gate.failed_checks)}")
+    if builder is not None:
+        path = PlaybookStore().save(builder.build())
+        print(f"playbook saved: {path}")
     return 0 if gate.ok else 1
 
 
