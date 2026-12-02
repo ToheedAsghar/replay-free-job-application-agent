@@ -114,13 +114,13 @@ Context: `docs/plan.md` (Phase 2, Key mechanics, Demo scenarios, Research doc). 
   - *Files:* `specs/validation.md`
   - *Scope:* S (1 file)
 
-- [ ] **Task 8: `add-recorder-and-playbook-store`** — recorder → per-field playbook builder (incl. per-selector-type success counters) + page fingerprint + gitignored store; V5 enforced.
+- [x] **Task 8: `add-recorder-and-playbook-store`** — recorder → per-field playbook builder (incl. per-selector-type success counters) + page fingerprint + gitignored store; V5 enforced.
   - *Acceptance criteria:*
-    - [ ] Recorded actions become per-field playbook entries (field → ordered steps with selector strategies and intended values)
-    - [ ] Per-selector-type success counters per field; winning selector promoted to rank 1 (feeds research Q5, "best path")
-    - [ ] Page fingerprint (ats_family: URL/DOM signature) gates reuse — same fingerprint → same playbook routed
-    - [ ] Store under gitignored `storage/`; only validated entries persisted — **V5 storage-diff test: a failed V1 answer never reaches the store**
-    - [ ] Round-trip: build a playbook from a recorded run → serialize → reload → identical
+    - [x] Recorded actions become per-field playbook entries (field → ordered steps with selector strategies and intended values)
+    - [x] Per-selector-type success counters per field; winning selector promoted to rank 1 (feeds research Q5, "best path")
+    - [x] Page fingerprint (ats_family: URL/DOM signature) gates reuse — same fingerprint → same playbook routed
+    - [x] Store under gitignored `storage/`; only validated entries persisted — **V5 storage-diff test: a failed V1 answer never reaches the store**
+    - [x] Round-trip: build a playbook from a recorded run → serialize → reload → identical
   - *Verification:* `pytest` on the recorder/playbook/store tests (names at implementation); full `make lint` + `make test`
   - *Dependencies:* Task 7 (V5 rule text)
   - *Files:* `jobagent/recorder/` (builder, fingerprint, store) + tests — exact split at implementation
