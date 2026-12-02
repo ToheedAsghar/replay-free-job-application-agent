@@ -34,7 +34,7 @@ One branch + one PR per concern, squash merge, user approval before every merge.
 
 ## Phase 2 — Learn and replay
 
-- **Start:** pending
+- **Start:** 2026-12-02 11:59 PKT (Phase 1 exit check logged in PR #11)
 - **Exit check:** pending — second Greenhouse company filled with near-zero tokens; two replays give identical action logs.
 
 ## Phase 3 — Transfer and heal

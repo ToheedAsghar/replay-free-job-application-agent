@@ -35,3 +35,21 @@ Context: tasks/plan.md · PRs 1–3 merged · one branch + one PR per task · us
 - [x] Baseline A fills the mock form (POST received), tokens/cost printed
 - [x] Baseline A fills one real Greenhouse form: fill-only, Submit found ∧ not clicked, read-back verified on every field
 - [x] `PHASES.md` exit-check logged; user approves → Phase 2
+
+# Phase 2 — Task List (remaining)
+
+Context: tasks/plan.md · one branch + one PR per task · user approves every merge · TDD · paste `make lint` + `make test` into every PR description. **Phase 3 starts by 2026-12-03 02:27 PKT.**
+
+- [ ] **Task 7: add-v5-v7-validation-spec** — V5/V6/V7 rule text into `specs/validation.md`, staging notes removed; spec first
+  - Deps: none · Scope: S · AC + verification: tasks/plan.md
+- [ ] **Task 8: add-recorder-and-playbook-store** — per-field playbook + per-selector-type success counters + fingerprint + gitignored store; V5 storage-diff test
+  - Deps: Task 7 · Scope: M
+- [ ] **Task 9: add-replay-executor** — per-field routing + free-text templates, 0-LLM replay, determinism (two identical action logs)
+  - Deps: Task 8 · Scope: M
+- [ ] **Task 10: add-question-matcher** — rapidfuzz + token-set + synonyms, 0.82 tuned via tests, guard words + opposite pairs (V7), real Greenhouse `?questions=true` fixtures; value→option by meaning; sensitive → 0 LLM calls
+  - Deps: Tasks 7–8 · Scope: L
+- [ ] **Task 11: add-research-doc-skeleton** — `docs/research.md` skeleton (Q1, 2, 3, 5, 6, 8); measured numbers marked for Phase 4, no estimates
+  - Deps: none · Scope: S
+
+### Phase 2 exit check (user present)
+- [ ] Second Greenhouse company filled with near-zero tokens; two replays give identical action logs — logged in `PHASES.md`; user approves → Phase 3
