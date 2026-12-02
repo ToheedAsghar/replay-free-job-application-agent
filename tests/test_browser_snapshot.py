@@ -150,3 +150,31 @@ def test_snapshot_captures_fieldset_legend_for_grouped_fields(tmp_path: Path) ->
     assert {f["label"] for f in radios} == {"Yes", "No"}
     # raw option values are exposed so the agent can map label → value (real forms use value="1")
     assert {f.get("value") for f in radios} == {"Yes", "No"}
+
+
+def test_snapshot_reads_aria_required_and_exposes_role(tmp_path: Path) -> None:
+    """Greenhouse marks required via aria-required; custom dropdowns are role=combobox."""
+    page_html = """<!doctype html><html><body><form>
+      <label for="email">Email</label>
+      <input id="email" name="email" type="text" aria-required="true">
+      <label for="nick">Nickname</label>
+      <input id="nick" name="nick" type="text">
+      <input id="q1" role="combobox" aria-haspopup="list" aria-required="true" type="text">
+    </form></body></html>"""
+    (tmp_path / "index.html").write_text(page_html, encoding="utf-8")
+    handler = partial(SimpleHTTPRequestHandler, directory=str(tmp_path))
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    session = BrowserSession(expected_domain="127.0.0.1")
+    session.start()
+    try:
+        session.goto(f"http://127.0.0.1:{server.server_address[1]}/index.html")
+        snap = session.snapshot()
+    finally:
+        session.close()
+        server.shutdown()
+    by_id = {f["id"]: f for f in snap["fields"]}
+    assert by_id["email"]["required"] is True  # aria-required only
+    assert by_id["nick"]["required"] is False
+    assert by_id["q1"]["required"] is True
+    assert by_id["q1"].get("role") == "combobox"

@@ -35,8 +35,11 @@ _SNAPSHOT_JS = """() => {
       id: el.id || '',
       name: el.name || '',
       label: labelFor(el),
-      required: !!el.required,
+      // Greenhouse marks required via aria-required, not the HTML required attribute
+      required: !!el.required || (el.getAttribute('aria-required') || '').toLowerCase() === 'true',
     };
+    const role = el.getAttribute('role');
+    if (role) field.role = role;  // role="combobox" identifies custom dropdowns
     if (el.tagName.toLowerCase() === 'select') {
       field.options = Array.from(el.options).map(o => o.textContent.trim());
     }
