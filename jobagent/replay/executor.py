@@ -1,0 +1,247 @@
+"""Replay executor — fills a form from the stored playbook with zero LLM calls.
+
+Phase 2 mechanics (docs/plan.md): matching ats_family → per-field routing from
+the playbook; common free-text from code templates (0 tokens); custom questions
+fall through to a caller-provided matcher (Task 10) or are reported unfilled.
+Every executed action is V2 read-back verified (specs/validation.md V2); a
+failed step is reported with its field and selectors — never skipped silently.
+Replay takes no LLMClient, so it cannot produce meter rows by construction.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from typing import Any
+
+from jobagent.baseline.agent_a import build_field_index
+from jobagent.browser.dom import esc, kind_for, radio_label, read_field, resolve_radio_value
+from jobagent.browser.session import BrowserSession
+from jobagent.recorder import PlaybookStore, ats_family
+from jobagent.recorder.builder import SelectorStrategy
+from jobagent.replay.templates import FreeTextTemplates
+from jobagent.validation import ValidationError
+from jobagent.validation.verify import verify_readback
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class ReplayAction:
+    """One intent/value entry of the action log — the determinism comparison unit."""
+
+    field: str
+    action: str
+    value: str
+    source: str  # "playbook" | "template" | "matcher"
+
+
+@dataclass(frozen=True)
+class ReplayResult:
+    ats_family: str
+    actions: tuple[ReplayAction, ...]
+    failed: tuple[str, ...]
+    unfilled: tuple[str, ...]
+
+    @property
+    def ok(self) -> bool:
+        return not self.failed and not self.unfilled
+
+
+class ReplayExecutor:
+    """Replays a stored playbook against a live form; never calls an LLM."""
+
+    def __init__(
+        self,
+        *,
+        session: BrowserSession,
+        store: PlaybookStore,
+        templates: FreeTextTemplates,
+        context: Mapping[str, str] | None = None,
+        matcher: Callable[[str], str | None] | None = None,
+    ) -> None:
+        self.session = session
+        self.store = store
+        self.templates = templates
+        self.context = dict(context or {})
+        self.matcher = matcher
+
+    # ── execution ─────────────────────────────────────────────────────────
+
+    def _verify_only(self, field: str, action: str, value: str, entry: dict[str, Any]) -> None:
+        """V2 compare half — also used by the final re-read pass."""
+        kind = entry["kind"]
+        if action == "fill_text":
+            verify_readback(
+                action_type="fill_text",
+                intended=str(value),
+                actual=read_field(self.session.page, entry),
+                kind=kind_for(field),
+            )
+        elif action == "upload_file":
+            verify_readback(
+                action_type="upload_file",
+                intended=str(value),
+                actual=read_field(self.session.page, entry, str(value)),
+            )
+        elif action == "select_option":
+            verify_readback(
+                action_type="select_option",
+                intended=str(value),
+                actual=read_field(self.session.page, entry),
+            )
+        elif action == "check" and kind == "radio":
+            resolved = resolve_radio_value(entry, str(value))
+            verify_readback(
+                action_type="select_option",
+                intended=radio_label(entry, resolved),
+                actual=read_field(self.session.page, entry, resolved),
+            )
+        elif action == "check":
+            verify_readback(action_type="check", intended="checked", actual=read_field(self.session.page, entry))
+        elif action == "uncheck":
+            verify_readback(action_type="check", intended="unchecked", actual=read_field(self.session.page, entry))
+
+    def _execute_and_verify(self, field: str, action: str, value: str, entry: dict[str, Any], selector: str) -> None:
+        page = self.session.page
+        kind = entry["kind"]
+        if action == "fill_text":
+            page.fill(selector, str(value))
+        elif action == "upload_file":
+            page.set_input_files(selector, str(value), timeout=10_000)
+        elif action == "select_option":
+            if str(value) in entry.get("options", []):
+                page.select_option(selector, label=str(value))
+            else:
+                page.select_option(selector, value=str(value))
+        elif action == "check" and kind == "radio":
+            # group-level by nature: scope the FRESH snapshot entry by the resolved option
+            resolved = resolve_radio_value(entry, str(value))
+            option_selector = f'{entry["selector"]}[value="{esc(resolved)}"]'
+            if page.locator(option_selector).count() != 1:
+                raise ValidationError("V2", f"{field}: radio option {resolved!r} is missing or ambiguous")
+            page.check(option_selector, timeout=5_000)
+        elif action == "check":
+            if kind != "checkbox":
+                raise ValidationError("V2", f"{field}: check is not valid for a {kind} field")
+            page.check(selector)
+        elif action == "uncheck":
+            if kind != "checkbox":
+                raise ValidationError("V2", f"{field}: uncheck is not valid for a {kind} field")
+            page.uncheck(selector)
+        else:
+            raise ValidationError("V2", f"{field}: replay does not execute action {action!r}")
+        self._verify_only(field, action, value, entry)
+
+    # ── routing ───────────────────────────────────────────────────────────
+
+    @staticmethod
+    def _resolve_strategies(page: Any, strategies: list[SelectorStrategy]) -> SelectorStrategy | None:
+        """First recorded strategy that matches the page (promotion already ranked them)."""
+        for strategy in strategies:
+            try:
+                # exactly one match: an ambiguous selector would hit Playwright's
+                # strict mode on execute, so fall through to the next candidate
+                if page.locator(strategy.selector).count() == 1:
+                    return strategy
+            except Exception:  # noqa: BLE001 — a malformed selector falls through to the next candidate
+                continue
+        return None
+
+    @staticmethod
+    def _match_entry(step_field: str, index: dict[str, dict[str, Any]]) -> tuple[str, dict[str, Any]] | None:
+        """Per-field routing: exact key match, then name/id tolerance.
+
+        Returns the PAGE's key with the entry — filled-tracking must use the
+        matched key, not the playbook's, or the fall-through loop double-fills
+        or reports a filled field as unfilled.
+        """
+        if step_field in index:
+            return step_field, index[step_field]
+        for key, entry in index.items():
+            if step_field in (entry.get("name"), entry.get("id")) or step_field in (entry.get("ids") or []):
+                return key, entry
+        return None
+
+    # ── the run ───────────────────────────────────────────────────────────
+
+    def run(self, url: str) -> ReplayResult:
+        """Fill the form from the playbook + templates; return the action log."""
+        self.session.goto(url)
+        snapshot = self.session.snapshot()
+        family = ats_family(url, snapshot)
+        playbook = self.store.load(family)
+        if playbook is None:
+            return ReplayResult(family, (), (f"no playbook for ats_family {family!r}",), ())
+
+        keys, index = build_field_index(snapshot)
+        actions: list[ReplayAction] = []
+        failed: list[str] = []
+        filled: set[str] = set()
+
+        for step in playbook.steps:
+            if step.action == "click":
+                continue  # replay is fill-only: Submit handling stays with the run drivers
+            match = self._match_entry(step.field, index)
+            if match is None:
+                continue  # field not on this form — per-field routing, playbook may be a superset
+            matched_key, entry = match
+            if entry["kind"] == "radio":
+                # group-level by nature (strict mode would reject it): the fresh
+                # snapshot entry + resolved option is the locator, not the recording
+                selector = entry["selector"]
+            else:
+                strategy = self._resolve_strategies(self.session.page, step.strategies)
+                if strategy is None:
+                    selectors = ", ".join(s.selector for s in step.strategies) or "(none recorded)"
+                    failed.append(f"{matched_key}: no recorded selector matched [{selectors}]")
+                    continue
+                selector = strategy.selector
+            try:
+                self._execute_and_verify(matched_key, step.action, step.value, entry, selector)
+            except Exception as exc:  # noqa: BLE001 — reported per field, the run continues
+                logger.warning("replay failed for %r: %s", matched_key, exc)
+                failed.append(f"{matched_key} (via {selector!r}): {exc}")
+                continue
+            filled.add(matched_key)  # the PAGE's key — see _match_entry
+            actions.append(ReplayAction(matched_key, step.action, step.value, "playbook"))
+
+        # remaining required fields: code template → caller's matcher → honest report
+        for key in keys:
+            if key in filled or key not in index:
+                continue
+            entry = index[key]
+            if not entry.get("required") or entry["kind"] != "text":
+                continue
+            answer = self.templates.answer_for(key, self.context)
+            source = "template"
+            if answer is None and self.matcher is not None:
+                answer = self.matcher(key)
+                source = "matcher"
+            if answer is None:
+                continue  # reported below
+            selector = entry["selector"]
+            try:
+                self._execute_and_verify(key, "fill_text", str(answer), entry, selector)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("replay failed for %r: %s", key, exc)
+                failed.append(f"{key} (via {selector!r}): {exc}")
+                continue
+            filled.add(key)
+            actions.append(ReplayAction(key, "fill_text", str(answer), source))
+
+        # final V2 re-read of every filled field — catches page-side overwrites
+        # (e.g. auto-fill clobbering earlier fields after an upload)
+        for action in actions:
+            entry = index.get(action.field)
+            if entry is None:
+                continue
+            try:
+                self._verify_only(action.field, action.action, action.value, entry)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("final read-back failed for %r: %s", action.field, exc)
+                failed.append(f"{action.field}: final read-back failed — {exc}")
+
+        unfilled = tuple(key for key in keys if key in index and index[key].get("required") and key not in filled)
+        return ReplayResult(family, tuple(actions), tuple(failed), unfilled)
