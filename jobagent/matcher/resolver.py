@@ -34,15 +34,19 @@ class QuestionResolver:
         self.matcher = matcher
         self.store = store
         self.profile = profile
-        self.ask = ask  # caller-provided; must meter through the shared LLMClient
+        # ask(question) must return fill_text-shaped JSON (validated by V1, persisted
+        # by V5); it is the single metered call and only runs for truly new questions
+        self.ask = ask
         self.templates = templates
         self.context = dict(context or {})
 
     def answer(self, question: str) -> str | None:
-        # V6 first: sensitive questions never reach the LLM
+        # V6 first: sensitive questions never reach the LLM — a missing profile
+        # value means honest failure (None), never an AI fallback
         sensitive_key = _sensitive_key(question)
-        if sensitive_key and sensitive_key in self.profile.get("sensitive", {}):
-            return str(self.profile["sensitive"][sensitive_key])
+        if sensitive_key is not None:
+            values = self.profile.get("sensitive", {})
+            return str(values[sensitive_key]) if sensitive_key in values else None
 
         result = self.matcher.match(question, saved=self.store.load_answers())
         if result is not None:
@@ -54,8 +58,9 @@ class QuestionResolver:
                     return str(fact["value"])
             if result.target.startswith("sensitive:"):
                 key = result.target.split(":", 1)[1]
-                if key in self.profile.get("sensitive", {}):
-                    return str(self.profile["sensitive"][key])
+                values = self.profile.get("sensitive", {})
+                # V6: no value → None; never fall through to ask()
+                return str(values[key]) if key in values else None
             if result.target.startswith("template:") and self.templates is not None:
                 rendered = self.templates.answer_for(question, self.context)
                 if rendered is not None:

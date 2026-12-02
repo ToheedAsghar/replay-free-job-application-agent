@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from jobagent.matcher.normalize import normalize, similarity
+from jobagent.matcher.normalize import conflicts, normalize, similarity
 
 DEFAULT_THRESHOLD = 0.82
 CANONICAL_PATH = Path(__file__).resolve().parent / "canonical.json"
@@ -44,19 +44,21 @@ class MatchResult:
     answer: str | None = None  # set for "saved" (the stored value)
 
 
+def _guard_facts(text: str) -> frozenset[str]:
+    """Which facts' guard words appear in this text (normalized)."""
+    normalized = normalize(text)
+    tokens = set(normalized.split())
+    hits: set[str] = set()
+    for fact, words in _FACT_GUARDS.items():
+        for word in words:
+            if (" " in word and word in normalized) or word in tokens:
+                hits.add(fact)
+    return frozenset(hits)
+
+
 def _guard_blocked(question: str, target_fact: str) -> bool:
     """True when the question carries ANOTHER fact's guard words (V7 cross-pair rejection)."""
-    tokens = set(question.split())
-    for fact, words in _FACT_GUARDS.items():
-        if fact == target_fact:
-            continue
-        for word in words:
-            if " " in word:
-                if word in question:
-                    return True
-            elif word in tokens:
-                return True
-    return False
+    return bool(_guard_facts(question) - {target_fact})
 
 
 class QuestionMatcher:
@@ -91,9 +93,13 @@ class QuestionMatcher:
             score = similarity(question, text)
             if score < self.threshold or score <= best_score:
                 return
+            if conflicts(question, text):
+                return  # V7: opposite sides of a negation pair never match
             if target.startswith("fact:"):
-                if _guard_blocked(normalize(question), target.split(":", 1)[1]):
+                if _guard_blocked(question, target.split(":", 1)[1]):
                     return
+            elif _guard_facts(question) != _guard_facts(text):
+                return  # V7 guard parity: saved/sensitive matches may not cross pairs either
             best = MatchResult(target=target, score=score, matched=text, answer=answer)
             best_score = score
 

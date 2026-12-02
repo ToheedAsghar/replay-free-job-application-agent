@@ -196,3 +196,62 @@ def test_forbidden_options_follow_the_question_guards() -> None:
     assert forbidden_options_for("Are you currently authorized to work in the U.S.?") == ("sponsorship", "visa")
     # the sponsorship question itself has nothing to forbid — its options ARE about sponsorship
     assert forbidden_options_for("Will you require visa sponsorship?") == ()
+
+
+# ── review round: V6 no-fallback, subset inflation, negation, guard parity ──
+
+from jobagent.baseline.agent_a import _sensitive_key  # noqa: E402
+from jobagent.matcher.normalize import negated  # noqa: E402
+
+
+def _profile_without(key: str) -> dict:
+    profile = load_profile()
+    return {**profile, "sensitive": {k: v for k, v in profile["sensitive"].items() if k != key}}
+
+
+def test_sensitive_marker_missing_profile_value_never_asks() -> None:
+    """V6: a sensitive question with no profile value must fail — never fall to ask()."""
+    ask = MagicMock()
+    resolver = _resolver(profile=_profile_without("gender"), ask=ask)
+    assert resolver.answer("What gender identity do you most closely identify with?") is None
+    ask.assert_not_called()
+
+
+def test_sensitive_target_missing_profile_value_never_asks() -> None:
+    """V6 via matcher target: sensitive:* can never fall through to the AI either."""
+    ask = MagicMock()
+    canonical = [{"text": "Please share your heritage", "target": "sensitive:race"}]
+    resolver = _resolver(
+        profile=_profile_without("race"),
+        matcher=_matcher(_profile_without("race"), canonical=canonical),
+        ask=ask,
+    )
+    assert resolver.answer("Please share your heritage") is None
+    ask.assert_not_called()
+
+
+def test_sensitive_ethnicities_plural_is_detected() -> None:
+    assert _sensitive_key("Please select up to 2 ethnicities that you most closely identify with.") == "race"
+
+
+def test_negated_question_does_not_match_positive_wording() -> None:
+    assert _matcher().match("Are you NOT willing to relocate?") is None
+
+
+def test_single_token_subset_does_not_inflate_scores() -> None:
+    # bare "relocate" in accepted_wordings must not swallow every question containing it
+    assert _matcher().match("When can you relocate?") is None
+    assert _matcher().match("Why are you unable to relocate?") is None
+
+
+def test_saved_match_respects_cross_pair_guards() -> None:
+    saved = {"Are you authorized to work in the U.S.?": "Yes"}
+    result = _matcher().match("Are you authorized to work in the United States and require sponsorship?", saved=saved)
+    assert result is None or result.target != "saved"  # V7 guard must not be bypassed via saved
+
+
+def test_negation_handles_contractions() -> None:
+    assert negated("I don't wish to answer") is True
+    assert negated("It will not happen") is True
+    # same-side contractions are compatible; opposite sides conflict
+    assert map_value_to_option("I don't want it", ["I do not want it", "Yes"]) == "I do not want it"

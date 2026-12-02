@@ -10,9 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from jobagent.matcher.normalize import normalize, similarity
-
-_NEGATION = frozenset({"not", "no", "never", "dont", "doesnt", "wont", "cant"})
+from jobagent.matcher.normalize import negated, normalize, similarity
 
 # question guards → option words that would contradict the OTHER side of the pair
 _QUESTION_FORBIDDEN: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = ((("authorized",), ("sponsorship", "visa")),)
@@ -28,13 +26,9 @@ def forbidden_options_for(question: str) -> tuple[str, ...]:
     return ()
 
 
-def _negated(normalized: str) -> bool:
-    return bool(set(normalized.split()) & _NEGATION)
-
-
 def _conflict(value_norm: str, option_norm: str) -> bool:
     """Opposite sides of a pair: negation present on exactly one of value/option."""
-    return _negated(value_norm) != _negated(option_norm)
+    return negated(value_norm) != negated(option_norm)
 
 
 def map_value_to_option(
@@ -58,7 +52,7 @@ def map_value_to_option(
         option_norm = normalize(option)
         if _conflict(value_norm, option_norm):
             continue
-        if any(word in option_norm for word in forbidden_norm):
+        if any(word and word in option_norm for word in forbidden_norm):
             continue
         eligible.append(option)
     if not eligible:
@@ -67,10 +61,10 @@ def map_value_to_option(
     for option in eligible:
         if normalize(option) == value_norm:
             return option
-    for option in eligible:
-        option_tokens = set(normalize(option).split())
-        if value_tokens and value_tokens <= option_tokens:
-            return option
+    supersets = [option for option in eligible if value_tokens and value_tokens <= set(normalize(option).split())]
+    if supersets:
+        # most specific match wins (fewest extra tokens), not merely the first
+        return min(supersets, key=lambda option: len(set(normalize(option).split())))
     best = max(eligible, key=lambda option: similarity(value, option))
     if similarity(value, best) >= 0.82:
         return best

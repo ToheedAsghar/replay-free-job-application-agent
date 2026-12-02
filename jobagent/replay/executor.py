@@ -247,7 +247,14 @@ class ReplayExecutor:
                     continue
                 answer = mapped
             elif kind == "checkbox":
-                action = "check" if str(answer).casefold() in {"yes", "true", "1", "checked", "y"} else "uncheck"
+                normalized_answer = str(answer).strip().casefold()
+                if normalized_answer in {"yes", "true", "1", "checked", "y"}:
+                    action = "check"
+                elif normalized_answer in {"no", "false", "0", "unchecked", "n"}:
+                    action = "uncheck"
+                else:
+                    failed.append(f"{key}: value {answer!r} is not a check/uncheck answer (V7 mapping)")
+                    continue
             selector = entry["selector"]
             try:
                 self._execute_and_verify(key, action, str(answer), entry, selector)
