@@ -32,6 +32,6 @@ Context: tasks/plan.md · PRs 1–3 merged · one branch + one PR per task · us
   - Deps: Tasks 1–4 · Scope: M
 
 ### Checkpoint C — Phase 1 exit check (user present)
-- [ ] Baseline A fills the mock form (POST received), tokens/cost printed
-- [ ] Baseline A fills one real Greenhouse form: fill-only, Submit found ∧ not clicked, read-back verified on every field
-- [ ] `PHASES.md` exit-check logged; user approves → Phase 2
+- [x] Baseline A fills the mock form (POST received), tokens/cost printed
+- [x] Baseline A fills one real Greenhouse form: fill-only, Submit found ∧ not clicked, read-back verified on every field
+- [x] `PHASES.md` exit-check logged; user approves → Phase 2
