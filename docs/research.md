@@ -38,8 +38,9 @@ Slots (the planned breakdown study):
 **Learning (once).** A recorder turns every *verified* action (V1 validated, V2 read-back
 confirmed) into a **per-field playbook step**: the field, the action, the intended value,
 and a ranked list of **selector strategies** (role+label → name → css → xpath → text) with
-per-strategy success counters. Playbooks are stored per **ATS family** under a gitignored
-store (`jobagent/recorder/`).
+per-strategy success counters — one count per (selector type, selector) pair, bumped at
+record/build time (replay only reads the ranking). Playbooks are stored per **ATS family** in the gitignored
+`storage/` directory, managed by `jobagent/recorder/store.py`.
 
 **Repeating (free).** Replay is pure code (`jobagent/replay/`): route each field, resolve
 the first unique recorded selector, execute, verify — **0 LLM calls**. Field kinds route
@@ -48,7 +49,8 @@ differently (costs from `docs/plan.md`'s Core-idea table):
 | Field kind | Handling | Cost |
 |---|---|---|
 | Standard fields | Playbook replay + profile values | 0 tokens |
-| Fact questions (work auth, sponsorship, …) | Matcher → profile fact (V6: facts never come from AI) | 0 tokens |
+| Fact questions (work auth, sponsorship, …) | Matcher → profile fact (**Facts before AI**, `docs/plan.md`; safety V7) | 0 tokens |
+| Sensitive categories (gender, race, veteran, …) | Fixed profile values only — **V6**, never asked of AI | 0 tokens |
 | Known / paraphrased questions | Matcher → saved answer (fuzzy + synonyms) | 0 tokens |
 | Common free-text | Code templates (company/role slots) — **templates, not AI answers** | 0 tokens |
 | Truly new question | **One** metered call → V1-validated → V5-persisted → free forever after | ~1 call, then 0 |
@@ -76,13 +78,15 @@ Safety on top of similarity (specs/validation.md V7): **guard keywords** pin a q
 meaning (a question carrying sponsorship guards never resolves to work-authorization, even
 when scores collide), **opposite pairs** (negation sides never match each other), and
 **value → option mapping by meaning** — a "yes" can never select a sponsorship-required
-option. Detection gaps fail honestly (return "unknown") rather than guessing.
+option. Detection gaps fail honestly (return `None`) rather than guessing.
 
 ## Q5 — Best path every time: how does the agent pick the best strategy every run?
 
-No planner. Every playbook step keeps a **success count per selector type**; at build time
-strategies are ranked by successes (stable ties → deterministic), so the **winning selector
-is promoted to rank 1**. Replay walks that ranked list and takes the first strategy with
+No planner. Every playbook step keeps **success counts per selector strategy** — (type, selector)
+pairs like `name`/`[name="email"]`, grouped by type — bumped when a recorded action
+succeeds (record/build time; replay does not touch them). At build time strategies are
+ranked by successes (stable ties → deterministic), so the **winning selector is promoted
+to rank 1**. Replay walks that ranked list and takes the first strategy with
 exactly one DOM match (ambiguous selectors fall through instead of erroring). The counters
 themselves are the research answer: per-field, per-type evidence of what keeps working
 across runs — a few lines of bookkeeping replaces path search. Status: implemented
