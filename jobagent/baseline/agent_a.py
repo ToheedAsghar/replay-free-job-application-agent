@@ -34,7 +34,7 @@ from jobagent.browser.session import SUBMIT_LIKE, BrowserSession, SubmitBlockedE
 from jobagent.config import REPO_ROOT, load_profile
 from jobagent.llm.client import LLMClient
 from jobagent.llm.meter import Meter
-from jobagent.recorder import PlaybookBuilder, PlaybookStore, ats_family
+from jobagent.recorder import PlaybookBuilder, PlaybookStore, ats_family, ranked_strategies
 from jobagent.validation import ValidationError
 from jobagent.validation.ai_output import validate_ai_output
 from jobagent.validation.retry import RunGuard, RunLimitExceeded, RunLimits, run_with_one_retry
@@ -82,6 +82,19 @@ def _sensitive_key(field_key: str) -> str | None:
         if re.search(pattern, low):
             return profile_key
     return None
+
+
+def _candidate_field(field: str, entry: dict[str, Any]) -> dict[str, Any]:
+    """Snapshot-like dict so ranked_strategies can build the portable candidate ladder."""
+    ids = entry.get("ids") or ([entry["id"]] if entry.get("id") else [])
+    is_button = entry["kind"] == "button"
+    return {
+        "label": field,
+        "name": entry.get("name") or "",
+        "id": ids[0] if ids else "",
+        "tag": "button" if is_button else "",
+        "text": field if is_button else "",
+    }
 
 
 def _strategy_type(selector: str) -> str:
@@ -489,13 +502,17 @@ class BaselineA:
             raise ValueError(f"unknown action {at!r}")
         # learn-once seam: only verified actions are recorded (V5)
         if self.builder is not None and action["action"] != "click":
+            raw_value = str(action.get("value") or "")
+            # radios record the portable LABEL (Company B may use value="true" for "Yes")
+            record_value = _radio_label(entry, raw_value) if entry["kind"] == "radio" else raw_value
             self.builder.record_success(
                 field=action["field"],
                 action=action["action"],
-                value=str(action.get("value") or ""),
+                value=record_value,
                 selector=entry["selector"],
                 selector_type=_strategy_type(entry["selector"]),
                 verified=True,
+                candidates=ranked_strategies(_candidate_field(action["field"], entry)),
             )
 
     # ── final verification + gate ────────────────────────────────────────
@@ -576,6 +593,9 @@ class BaselineA:
         verified: bool | None = None  # final check result while the form is still on screen
         last_snapshot = self.session.snapshot()
         last_url = self.session.page.url
+        if self.builder is not None:
+            # snapshot-derived family: matches ReplayExecutor's routing key exactly
+            self.builder.ats_family = ats_family(url, last_snapshot)
         index: dict[str, dict[str, Any]] = {}
         skipped = [f for f in last_snapshot.get("fields", []) if _is_custom_dropdown(f)]
         if skipped:
@@ -711,6 +731,7 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="record verified actions into a playbook and save it after the run (learn-once)",
     )
+    parser.add_argument("--store-root", default=None, help="playbook/answer store root (default: storage/)")
     args = parser.parse_args(argv)
 
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
@@ -726,8 +747,21 @@ def main(argv: list[str] | None = None) -> int:
         gate = agent.run(args.url)
     print(f"success gate: ok={gate.ok} failed_checks={list(gate.failed_checks)}")
     if builder is not None:
-        path = PlaybookStore().save(builder.build())
-        print(f"playbook saved: {path}")
+        if not gate.ok:
+            print("playbook not saved (run gate failed) — a working playbook is never overwritten")
+        else:
+            saved = builder.build()
+            store = PlaybookStore(root=Path(args.store_root) if args.store_root else None)
+            existing = store.load(saved.ats_family)
+            if existing is not None:
+                merged = PlaybookBuilder.from_playbook(existing)  # accumulate across learn runs
+                merged.absorb(saved)
+                saved = merged.build()
+            if saved.steps:
+                path = store.save(saved)
+                print(f"playbook saved: {path}")
+            else:
+                print("playbook not saved (nothing recorded)")
     return 0 if gate.ok else 1
 
 

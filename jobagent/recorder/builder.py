@@ -8,6 +8,7 @@ persisted silently.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from jobagent.validation import ValidationError
@@ -142,11 +143,14 @@ class PlaybookBuilder:
         selector: str,
         selector_type: str,
         verified: bool,
+        candidates: Sequence[SelectorStrategy] | None = None,
     ) -> None:
         """Record one verified action; bump the strategy's success counter.
 
         V5: `verified=True` must mean V1 passed and the action's V2 read-back
         succeeded — anything else is refused before it can enter the playbook.
+        `candidates` seeds the ranked ladder (zero-success fallbacks) so replay
+        can try portable strategies when the executed selector misses.
         """
         if not verified:
             raise ValidationError("V5", f"refusing to record {field!r}: action was not verified (V1 + V2)")
@@ -159,8 +163,30 @@ class PlaybookBuilder:
         for strategy in step.strategies:
             if strategy.type == selector_type and strategy.selector == selector:
                 strategy.successes += 1
-                return
-        step.strategies.append(SelectorStrategy(type=selector_type, selector=selector, successes=1))
+                break
+        else:
+            step.strategies.append(SelectorStrategy(type=selector_type, selector=selector, successes=1))
+        for candidate in candidates or []:
+            if not any(s.type == candidate.type and s.selector == candidate.selector for s in step.strategies):
+                step.strategies.append(SelectorStrategy(candidate.type, candidate.selector, 0))
+
+    def absorb(self, playbook: Playbook) -> None:
+        """Merge another playbook into this builder, summing strategy successes.
+
+        Used to accumulate across learn runs (V5: absorbed content is already-verified
+        playbook material).
+        """
+        for step in playbook.steps:
+            for strategy in step.strategies:
+                for _ in range(max(int(strategy.successes), 0)):
+                    self.record_success(
+                        field=step.field,
+                        action=step.action,
+                        value=step.value,
+                        selector=strategy.selector,
+                        selector_type=strategy.type,
+                        verified=True,
+                    )
 
     def build(self) -> Playbook:
         """Freeze the playbook: strategies ranked by successes desc (stable ties).

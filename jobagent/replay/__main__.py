@@ -13,6 +13,8 @@ Replay is fill-only — the hard Submit block keeps real domains untouched.
 from __future__ import annotations
 
 import argparse
+import json
+from collections.abc import Callable
 from pathlib import Path
 from urllib.parse import urlparse
 from uuid import uuid4
@@ -27,24 +29,31 @@ from jobagent.replay.executor import ReplayExecutor
 from jobagent.replay.templates import FreeTextTemplates
 
 
-def _make_ask(run_id: str) -> callable:
+def _ask_messages(question: str, profile: dict) -> list[dict]:
+    """Prompt for a new question — public profile only (V6: `sensitive` never reaches the LLM)."""
+    public = {key: value for key, value in profile.items() if key != "sensitive"}
+    return [
+        {
+            "role": "user",
+            "content": (
+                "Answer this job-application question with one JSON action: "
+                '{"action": "fill_text", "field": "<question>", "value": "<answer>"}. '
+                f"Profile (facts and standard fields — answer only from these): {json.dumps(public)}\n"
+                f"Question: {question}"
+            ),
+        }
+    ]
+
+
+def _make_ask(run_id: str, meter: Meter, profile: dict) -> Callable[[str], str]:
     """One metered call per truly new question (V1-validated, V5-persisted by the resolver)."""
-    client = LLMClient(meter=Meter(), run_id=run_id)
+    client = LLMClient(meter=meter, run_id=run_id)
 
     def ask(question: str) -> str:
         return client.complete(
             purpose="new-question",
             model="gpt-4o-mini",
-            messages=[
-                {
-                    "role": "user",
-                    "content": (
-                        "Answer this job-application question with one JSON action: "
-                        '{"action": "fill_text", "field": "<question>", "value": "<answer>"}. '
-                        f"Question: {question}"
-                    ),
-                }
-            ],
+            messages=_ask_messages(question, profile),
         )
 
     return ask
@@ -65,8 +74,8 @@ def main(argv: list[str] | None = None) -> int:
     context = {"role": args.role, "company": args.company}
     domain = urlparse(args.url).hostname or ""
     run_id = uuid4().hex[:12]
-    ask = None if args.no_ask else _make_ask(run_id)
     meter = Meter()
+    ask = None if args.no_ask else _make_ask(run_id, meter, profile)
 
     results = []
     for attempt in (1, 2):

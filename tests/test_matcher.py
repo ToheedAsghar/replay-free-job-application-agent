@@ -255,3 +255,12 @@ def test_negation_handles_contractions() -> None:
     assert negated("It will not happen") is True
     # same-side contractions are compatible; opposite sides conflict
     assert map_value_to_option("I don't want it", ["I do not want it", "Yes"]) == "I do not want it"
+
+
+def test_ask_messages_include_public_profile_but_never_sensitive() -> None:
+    from jobagent.replay.__main__ import _ask_messages
+
+    messages = _ask_messages("What is your LinkedIn?", load_profile())
+    content = messages[0]["content"]
+    assert '"facts"' in content and "work_authorization" in content  # facts are the answer source
+    assert "sensitive" not in content and "Prefer not to say" not in content  # V6
