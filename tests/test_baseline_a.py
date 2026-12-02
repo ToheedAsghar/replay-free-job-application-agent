@@ -21,6 +21,7 @@ import uvicorn
 from jobagent import config
 from jobagent.baseline.agent_a import (
     BaselineA,
+    _alias_map,
     _button_selector,
     _llm_visible_snapshot,
     _resolve_radio_value,
@@ -801,8 +802,6 @@ def test_baseline_a_radio_option_label_aliases_to_group(tmp_path: Path, mock_url
 
 # ── review round: chip scoping, alias ambiguity, combobox-only pages ──
 
-from jobagent.baseline.agent_a import _alias_map  # noqa: E402
-
 
 def test_two_unmounting_file_inputs_read_their_own_chips(tmp_path: Path) -> None:
     """Each file field's read-back must see ITS chip — not the first filename on the page."""
@@ -998,5 +997,54 @@ def test_combobox_skip_is_logged_once_per_run(tmp_path: Path, caplog) -> None:
         assert gate.ok, gate.failed_checks
         skip_logs = [r for r in caplog.records if "custom-dropdown" in r.message]
         assert len(skip_logs) == 1, f"expected exactly one skip log, got {len(skip_logs)}"
+    finally:
+        server.shutdown()
+
+
+# ── review nits: alias strip symmetry and post-loop drivable nuance ──
+
+
+def test_alias_lookup_strips_whitespace_like_the_map(tmp_path: Path, fill_only_url: str) -> None:
+    """A whitespace-padded field must resolve exactly like the map's normalized keys."""
+    run_id = "alias-strip"
+    script = [
+        json.dumps({"action": "fill_text", "field": " Full name ", "value": "Jordan Example"}),
+        json.dumps({"action": "fill_text", "field": "Email", "value": "jordan.example@example.com"}),
+        json.dumps({"action": "click", "field": "Submit application"}),
+    ]
+    client, sdk = _script_client(tmp_path, run_id, script)
+    with BrowserSession(expected_domain="127.0.0.1", allow_submit=False) as session:
+        gate = _agent(client, session, run_id).run(fill_only_url)
+    assert gate.ok, gate.failed_checks
+    assert sdk.chat.completions.create.call_count == 3
+
+
+FILE_ONLY_PAGE = """<!doctype html><html><body><form>
+  <label for="resume">Resume</label>
+  <input id="resume" name="resume" type="file" aria-required="true"
+         onchange="const n=this.files[0].name; this.insertAdjacentHTML('afterend','<p>'+n+'</p>'); this.remove();">
+  <button type="submit">Submit application</button>
+</form></body></html>"""
+
+
+def test_post_loop_verify_survives_all_fields_unmounting(tmp_path: Path) -> None:
+    """Hitting the step cap right after a successful upload must not mark the run unverified."""
+    (tmp_path / "index.html").write_text(FILE_ONLY_PAGE, encoding="utf-8")
+    handler = partial(SimpleHTTPRequestHandler, directory=str(tmp_path))
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{server.server_address[1]}/index.html"
+    try:
+        run_id = "unmount-cap"
+        resume = str(tmp_path / "resume.pdf")
+        Path(resume).write_bytes(b"%PDF-1.4")
+        script = [json.dumps({"action": "upload_file", "field": "Resume", "value": resume})]
+        client, _ = _script_client(tmp_path, run_id, script)
+        with BrowserSession(expected_domain="127.0.0.1", allow_submit=False) as session:
+            agent = _agent(client, session, run_id, upload_dir=tmp_path)
+            agent.max_steps = 1  # cap right after the upload executes
+            gate = agent.run(url)
+        # the upload was V2-verified at fill time; unmounting must not void it
+        assert gate.ok, gate.failed_checks
     finally:
         server.shutdown()

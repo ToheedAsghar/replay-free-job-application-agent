@@ -472,7 +472,7 @@ class BaselineA:
             parsed = None
         if isinstance(parsed, dict) and isinstance(parsed.get("field"), str):
             visible = {k: index[k] for k in keys}  # V6 defense-in-depth: sensitive keys never alias
-            resolved = _alias_map(visible).get(parsed["field"].casefold(), parsed["field"])
+            resolved = _alias_map(visible).get(parsed["field"].strip().casefold(), parsed["field"])
             if resolved != parsed["field"]:
                 parsed["field"] = resolved
                 raw = json.dumps(parsed)
@@ -730,8 +730,8 @@ class BaselineA:
             # the form is still on screen in those cases, so re-read it now
             keys, index = build_field_index(last_snapshot)
             required = [k for k in keys if index[k]["required"] and index[k]["kind"] != "button"]
-            if not _has_drivable(index):
-                verified = False  # nothing on this page could be filled — never a vacuous pass
+            if not (_has_drivable(index) or bool(filled)):
+                verified = False  # nothing could be (or was) filled — never a vacuous pass
             else:
                 verified = not self._final_problems(index, filled, required)
         gate = success_gate(
