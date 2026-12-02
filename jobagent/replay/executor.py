@@ -23,6 +23,7 @@ from jobagent.recorder import PlaybookStore, ats_family
 from jobagent.recorder.builder import SelectorStrategy
 from jobagent.replay.templates import FreeTextTemplates
 from jobagent.validation import ValidationError
+from jobagent.validation.retry import RunLimitExceeded
 from jobagent.validation.verify import verify_readback
 
 logger = logging.getLogger(__name__)
@@ -104,6 +105,22 @@ class ReplayExecutor:
         elif action == "uncheck":
             verify_readback(action_type="check", intended="unchecked", actual=read_field(self.session.page, entry))
 
+    def _await_upload_value(self, entry: dict[str, Any], value: str, timeout_ms: int = 5_000) -> None:
+        """Wait for an upload's read-back to become non-empty before V2 compares.
+
+        Greenhouse re-renders right after selection: the file input detaches, then the
+        same node re-attaches carrying `C:\\fakepath\\...` (observed on the affirm form).
+        This is a bounded page-settle wait — never an AI retry (V4 does not apply).
+        A genuine upload failure stays empty and fails V2 honestly after the timeout.
+        """
+        page = self.session.page
+        waited = 0
+        while waited < timeout_ms:
+            if read_field(page, entry, value).strip():
+                return
+            page.wait_for_timeout(100)
+            waited += 100
+
     def _execute_and_verify(self, field: str, action: str, value: str, entry: dict[str, Any], selector: str) -> None:
         page = self.session.page
         kind = entry["kind"]
@@ -111,6 +128,7 @@ class ReplayExecutor:
             page.fill(selector, str(value))
         elif action == "upload_file":
             page.set_input_files(selector, str(value), timeout=10_000)
+            self._await_upload_value(entry, str(value))
         elif action == "select_option":
             if str(value) in entry.get("options", []):
                 page.select_option(selector, label=str(value))
@@ -221,7 +239,14 @@ class ReplayExecutor:
             answer = self.templates.answer_for(key, self.context) if kind == "text" else None
             source = "template"
             if answer is None and self.matcher is not None:
-                answer = self.matcher(key)
+                try:
+                    answer = self.matcher(key)
+                except RunLimitExceeded:
+                    raise  # V8: a run limit stops the whole run, it is not a field failure
+                except Exception as exc:  # noqa: BLE001 — V4-exhausted AI answer: fail THIS field, keep the run
+                    logger.warning("matcher failed for %r: %s", key, exc)
+                    failed.append(f"{key}: {exc}")
+                    continue
                 source = "matcher"
             if answer is None:
                 continue  # reported below

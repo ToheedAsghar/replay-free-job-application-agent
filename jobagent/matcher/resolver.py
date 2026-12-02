@@ -4,7 +4,9 @@ Order encodes the rules: V6 sensitive questions take fixed profile values with
 **zero LLM calls**; known questions resolve from facts/saved answers; only a
 truly new question spends one call, which is V1-validated and V5-persisted by
 `PlaybookStore.save_answer` — an immediate re-run then matches the saved answer
-at 0 calls.
+at 0 calls. The ask path is wrapped in V4's one-retry ladder: a V1/V5 rejection
+is retried exactly once with the concrete error as feedback, then the original
+exception propagates so the caller can fail that one field without aborting.
 """
 
 from __future__ import annotations
@@ -16,6 +18,7 @@ from jobagent.baseline.agent_a import _sensitive_key
 from jobagent.matcher.matcher import QuestionMatcher
 from jobagent.recorder import PlaybookStore
 from jobagent.replay.templates import FreeTextTemplates
+from jobagent.validation.retry import run_with_one_retry
 
 
 class QuestionResolver:
@@ -27,15 +30,16 @@ class QuestionResolver:
         matcher: QuestionMatcher,
         store: PlaybookStore,
         profile: dict[str, Any],
-        ask: Callable[[str], str] | None = None,
+        ask: Callable[[str, str | None], str] | None = None,
         templates: FreeTextTemplates | None = None,
         context: Mapping[str, str] | None = None,
     ) -> None:
         self.matcher = matcher
         self.store = store
         self.profile = profile
-        # ask(question) must return fill_text-shaped JSON (validated by V1, persisted
-        # by V5); it is the single metered call and only runs for truly new questions
+        # ask(question, feedback) must return fill_text-shaped JSON (validated by V1,
+        # persisted by V5); it is the metered call for truly new questions, retried
+        # at most once by V4 with the concrete error appended as feedback
         self.ask = ask
         self.templates = templates
         self.context = dict(context or {})
@@ -69,6 +73,22 @@ class QuestionResolver:
 
         if self.ask is None:
             return None
-        raw = self.ask(question)  # the single metered call for a new question
-        self.store.save_answer(question=question, raw=raw, fields=[question])  # V1 + V5 inside
-        return self.store.load_answers().get(question)
+
+        # V4: one metered ask, then exactly one retry carrying the concrete error —
+        # the ONLY AI retry. Nothing invalid is ever persisted (V5); after the retry
+        # the original exception propagates so the caller fails just this field.
+        last_error: list[Exception] = []
+
+        def attempt(feedback: str | None) -> str:
+            try:
+                raw = self.ask(question, feedback)
+                self.store.save_answer(question=question, raw=raw, fields=[question])
+            except Exception as exc:  # noqa: BLE001 — captured so V4 can re-raise it verbatim
+                last_error.append(exc)
+                raise
+            return str(self.store.load_answers()[question])
+
+        outcome = run_with_one_retry(attempt, field=question)
+        if not outcome.ok:
+            raise last_error[-1]
+        return outcome.value
