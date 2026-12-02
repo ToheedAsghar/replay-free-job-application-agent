@@ -61,7 +61,8 @@ These amendments were required at review and are part of this spec from day one:
 - **Behavior:** only content that **passed validation** may be persisted:
   1. an AI answer — only after V1 passed (and V2, for an action that executed);
   2. a matcher-derived answer — only after the match passed V7's threshold and safety checks;
-  3. a sensitive-category answer — only as a fixed profile value under V6.
+  3. a sensitive-category answer — only as a fixed profile value under V6;
+  4. a recorded playbook step (or a Phase 3 repaired selector) — only after the underlying action passed V1 **and** its V2 read-back succeeded.
   Everything else (V1/V2 failures, V4 field-fails, sub-threshold matches) exists only in the run log and is never written.
 - **Failure mode:** a persistence attempt carrying unvalidated content is refused by code before the store is touched. The invariant is asserted by a storage-diff test: **a failed V1 answer never reaches memory/playbooks**.
 
@@ -70,7 +71,7 @@ These amendments were required at review and are part of this spec from day one:
 - **ID:** V6
 - **Trigger:** two points — (1) when building anything the AI sees (prompt, snapshot sent for a decision), and (2) when accepting an AI response — for any question in a sensitive category: gender, race, disability, veteran status, salary, how-did-you-hear, LGBTQ, pronouns, criminal record/conviction.
 - **Behavior:**
-  1. **Never asked** — sensitive questions are excluded from what the AI is shown; they are answered by code from fixed test-profile values (`profile["sensitive"]`), and **zero LLM calls** are metered for them.
+  1. **Never asked** — sensitive questions **and their answers** are excluded from everything the AI is shown: the question text in prompts and snapshots, `profile["sensitive"]` itself, and already-filled sensitive values. They are answered by code from the fixed profile values, and **zero LLM calls** are metered for them.
   2. **Never accepted** — AI output naming a sensitive field is rejected before use, exactly as if it had failed V1.
 - **Failure mode:** rejected AI output never reaches the page and, under V5, never reaches storage. If a fixed profile value cannot satisfy the field (e.g. the option is absent from the DOM), the field **fails honestly and is reported** — there is no AI fallback for a sensitive answer. (Codifies review amendment (a), which has applied since Phase 1.)
 
@@ -83,7 +84,7 @@ These amendments were required at review and are part of this spec from day one:
   2. **Guard keywords** — guard words in the question override similarity: they pin the question's meaning, and a match that conflicts with a guard is rejected rather than accepted on score alone.
   3. **Opposite pairs** — at minimum: authorized-to-work ↔ require-sponsorship, relocate ↔ no-relocate, veteran ↔ not. An answer drawn from one side of a pair can **never** satisfy the other side (a "yes" can never select a sponsorship-required option); a cross-pair attempt is rejected outright and reported.
   4. **Value → option by meaning** — profile values map to dropdown options through accepted wordings, never raw string equality.
-- **Failure mode:** a sub-threshold, guard-conflicting, or cross-opposite-pair decision is rejected: the question falls back to the new-question path (one metered AI call, V1, then V5) or the field fails — never a silent wrong match.
+- **Failure mode:** a sub-threshold, guard-conflicting, or cross-opposite-pair decision is rejected: the question falls back to the new-question path (one metered AI call, V1, then V5) or the field fails — never a silent wrong match. **V6 takes precedence:** if the field is sensitive (e.g. the veteran ↔ not pair), there is **no AI fallback** — the field fails directly under V6, and V7's fallback path never routes a sensitive field to the LLM.
 
 ### V8 — Run limits and domain check
 
