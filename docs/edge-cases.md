@@ -13,7 +13,7 @@ or mechanism. Nothing is marked handled or tested without a real pointer; gaps s
 Table qualifier **(unit guard)** — covered by unit tests of the V2/V4 validation primitives; the
 end-to-end procedure belongs to a later task (entries 3 and 10 say which).
 
-Last updated: 2026-12-01 (after Task 4 — Tasks 1–4 merged).
+Last updated: 2026-12-02 (after the Phase 1 exit check — all Tasks 1–6 merged).
 
 ## Status at a glance
 
@@ -21,7 +21,7 @@ Last updated: 2026-12-01 (after Task 4 — Tasks 1–4 merged).
 |---|-----------|--------|
 | 1 | Custom dropdowns | known limitation |
 | 2 | Searchable dropdowns | known limitation |
-| 3 | Resume upload + auto-fill overwrite | tested (unit guard) |
+| 3 | Resume upload + auto-fill overwrite | tested |
 | 4 | Iframes | known limitation |
 | 5 | Shadow DOM | known limitation |
 | 6 | Conditional fields | known limitation |
@@ -37,7 +37,12 @@ Last updated: 2026-12-01 (after Task 4 — Tasks 1–4 merged).
 Greenhouse-style non-native listboxes are not driven yet. Pointer: Phase 2 delivers value →
 option mapping **by meaning** with guard words (`docs/plan.md`, "Value → option mapping";
 rules land in `specs/validation.md` V5–V7); snapshot records native `<select>` options only
-(`jobagent/browser/snapshot.py`).
+(`jobagent/browser/snapshot.py`). Live evidence from the Phase 1 exit check: **11** custom-dropdown
+fields on a real Reddit Greenhouse form (work-auth, sponsorship, location, all EEO questions)
+were skipped and logged, never offered to the LLM, and never failed the gate —
+`tests/test_baseline_a.py::test_baseline_a_skips_custom_dropdown_combobox_fields` proves the
+skip behavior; native `<select role="combobox">` stays drivable
+(`::test_native_select_with_combobox_role_is_drivable`).
 
 ### 2. Searchable dropdowns — known limitation
 
@@ -50,9 +55,15 @@ Uploads can trigger page auto-fill that overwrites earlier values; V2 read-back 
 action detects the overwrite and feeds V4's one-retry ladder. Pointer:
 `tests/test_validation_verify.py::test_v2_upload_readback_filename_present`,
 `::test_v2_upload_readback_handles_fakepath_and_widget_labels` (fakepath + widget-label forms);
-overwrite failure mode stated in `specs/validation.md` V2. The fill-order procedure (fill the
-other fields **after** the upload finishes, then read every field back) is an acceptance
-criterion of Task 6 (`tasks/plan.md`).
+overwrite failure mode stated in `specs/validation.md` V2. End-to-end:
+`tests/test_baseline_a.py::test_baseline_a_recovers_from_autofill_overwrite_before_submit`
+(clobber injected mid-run → caught → re-filled → submit only after a clean verify).
+**Live evidence (Phase 1 exit check):** on the real Reddit form a re-render wiped two filled
+fields; the pre-submit full read-back caught both, re-filled them (one by code, one by the
+LLM), and the run ended fill-only with the gate passing — log in `PHASES.md`. Observed quirk:
+the file input unmounts after selection (read-back falls back to the filename chip) and its
+node was transient on early attempts — V4's re-ask recovered it in the passing run (bounded
+10s timeout; cause not isolated, revisit in Phase 2).
 
 ### 4. Iframes — known limitation
 
@@ -113,10 +124,11 @@ itself lands Phase 2; read-back is the guard that exists and is tested now.
 
 ## Known limitations (explicit)
 
-Entries **1, 2, 4, 5, 6, 7, 8, 9** are known limitations as of 2026-12-01: custom dropdowns,
+Entries **1, 2, 4, 5, 6, 7, 8, 9** are known limitations as of 2026-12-02: custom dropdowns,
 searchable dropdowns, iframes, shadow DOM, conditional fields, captcha, new-tab applies, and
-two-element selector matches are not covered yet. Entries **3** (resume upload + auto-fill
-overwrite) and **10** (healed wrong target) are **tested (unit guard)** — V2 read-back is the
-guard in both; V4 is the separate Phase 1 AI-answer retry (see entries). This section
+two-element selector matches are not covered yet. Entry **10** (healed wrong target) is
+**tested (unit guard)** — V2 read-back is the guard; V4 is the separate Phase 1 AI-answer
+retry (see entry). Entry **3** (resume upload + auto-fill overwrite) is **tested** — unit
+guards plus an e2e recovery test and a passing live exit-check run (see entry). This section
 must shrink — or each entry must gain a real pointer — as later tasks land; do not upgrade a
 status without a test or mechanism to cite.

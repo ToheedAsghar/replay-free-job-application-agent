@@ -95,9 +95,9 @@ PRs 1–3 of 8 are merged: `specs/validation.md` (V1–V4 + V8), pinned deps + `
   - *Scope:* M (3–4 files)
 
 **Checkpoint C — Phase 1 exit check (user present):**
-- [ ] Baseline A fills the **mock** form (POST received) with tokens/cost printed
-- [ ] Baseline A fills **one real Greenhouse form** — fill-only, Submit found ∧ not clicked, other fields filled after resume upload, all fields verified by read-back
-- [ ] `PHASES.md` Phase 1 exit-check result logged; user approves phase close → Phase 2 starts
+- [x] Baseline A fills the **mock** form (POST received) with tokens/cost printed
+- [x] Baseline A fills **one real Greenhouse form** — fill-only, Submit found ∧ not clicked, other fields filled after resume upload, all fields verified by read-back
+- [x] `PHASES.md` Phase 1 exit-check result logged; user approves phase close → Phase 2 starts
 
 ## Beyond Phase 1 (not in this plan)
 
