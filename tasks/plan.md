@@ -1,4 +1,4 @@
-# Implementation Plan: Phase 1 — Foundation (remaining work)
+# Implementation Plan: Phase 1 (complete) and Phase 2 — Learn and replay
 
 ## Overview
 
@@ -99,9 +99,76 @@ PRs 1–3 of 8 are merged: `specs/validation.md` (V1–V4 + V8), pinned deps + `
 - [x] Baseline A fills **one real Greenhouse form** — fill-only, Submit found ∧ not clicked, other fields filled after resume upload, all fields verified by read-back
 - [x] `PHASES.md` Phase 1 exit-check result logged; user approves phase close → Phase 2 starts
 
-## Beyond Phase 1 (not in this plan)
+## Phase 2 — Learn and replay
 
-Phases 2–4 (recorder/playbooks, matcher + V5–V7, transfer/heal, metrics/baselines B, research doc, README, Dockerfile, demo video) follow `docs/plan.md` — re-plan at Checkpoint C. Cut order if behind: Baseline B → mock extras; **never cut**: validation layer, real-form replay.
+Context: `docs/plan.md` (Phase 2, Key mechanics, Demo scenarios, Research doc). Single-copy rule unchanged: validation rule text lives only in `specs/validation.md`. One branch + one PR per task; TDD; paste `make lint` + `make test` into every PR description. **Phase 3 must start by 2026-12-03 02:27 PKT.**
+
+- [ ] **Task 7: `add-v5-v7-validation-spec`** — V5 (save-only-validated), V6 (sensitive fixed answers), V7 (matcher safety) rule text into `specs/validation.md`, replacing the *Staging notes* section.
+  - *Acceptance criteria:*
+    - [ ] V5: only answers that passed validation may be persisted to memory/playbooks; a failed V1 answer never reaches storage (storage diff asserted when the store lands)
+    - [ ] V6: codifies review amendment (a) — gender, race, disability, veteran status, salary, how-did-you-hear, LGBTQ, pronouns, criminal record/conviction answered only from fixed profile values; the AI is never asked for them and AI output for them is never accepted
+    - [ ] V7: matcher safety — minimum score **0.82 as a starting guess tuned with tests** (amendment (b)), guard keywords, opposite pairs (authorized-to-work ↔ require-sponsorship, relocate ↔ no-relocate, veteran ↔ not)
+    - [ ] *Staging notes* section removed (no "no rule text exists yet" claim remains); V1–V4 + V8 and the amendments untouched; no rule text added anywhere else
+  - *Verification:* read-through vs `docs/plan.md` Phase 2 + spec amendments; full `make lint` + `make test`
+  - *Dependencies:* none (spec first, mirroring Phase 1 PR 1)
+  - *Files:* `specs/validation.md`
+  - *Scope:* S (1 file)
+
+- [ ] **Task 8: `add-recorder-and-playbook-store`** — recorder → per-field playbook builder (incl. per-selector-type success counters) + page fingerprint + gitignored store; V5 enforced.
+  - *Acceptance criteria:*
+    - [ ] Recorded actions become per-field playbook entries (field → ordered steps with selector strategies and intended values)
+    - [ ] Per-selector-type success counters per field; winning selector promoted to rank 1 (feeds research Q5, "best path")
+    - [ ] Page fingerprint (ats_family: URL/DOM signature) gates reuse — same fingerprint → same playbook routed
+    - [ ] Store under gitignored `storage/`; only validated entries persisted — **V5 storage-diff test: a failed V1 answer never reaches the store**
+    - [ ] Round-trip: build a playbook from a recorded run → serialize → reload → identical
+  - *Verification:* `pytest` on the recorder/playbook/store tests (names at implementation); full `make lint` + `make test`
+  - *Dependencies:* Task 7 (V5 rule text)
+  - *Files:* `jobagent/recorder/` (builder, fingerprint, store) + tests — exact split at implementation
+  - *Scope:* M
+
+- [ ] **Task 9: `add-replay-executor`** — replay executor: per-field routing incl. free-text templates; zero-LLM for learned fields.
+  - *Acceptance criteria:*
+    - [ ] Matching fingerprint → every learned field replays from the playbook with **0 LLM calls** (meter rows prove it)
+    - [ ] Per-field routing: standard fields via playbook; custom questions fall through to the matcher (Task 10) or fail honestly
+    - [ ] Common free-text questions answered from code templates — shown as template, **0 tokens**
+    - [ ] **Determinism:** two replays of the same job produce identical intent/value action logs (asserted)
+    - [ ] A failed replay step reports which field/selector failed — no silent skips
+  - *Verification:* `pytest` on the replay tests (names at implementation); full `make lint` + `make test`
+  - *Dependencies:* Task 8
+  - *Files:* `jobagent/replay/` + tests — names at implementation
+  - *Scope:* M
+
+- [ ] **Task 10: `add-question-matcher`** — question matcher + profile facts + value→dropdown-option mapping by meaning; V7 safety tested.
+  - *Acceptance criteria:*
+    - [ ] Normalization (casefold) + rapidfuzz + token-set overlap + synonym table (seeded: US ↔ United States, "right to work" ↔ "authorized to work", …) against a ~15-entry canonical question list; **no embeddings unless tests fail**
+    - [ ] Fact questions map via each fact's `accepted_wordings`; known questions → saved answers; truly new question → one metered AI call → V1-validated → saved (V5) → immediate re-run at **0 calls**
+    - [ ] Minimum score **0.82 starting guess tuned with the tests**
+    - [ ] V7 guard keywords + opposite-pair tests: authorized-to-work ↔ require-sponsorship, relocate ↔ no-relocate, veteran ↔ not — a "yes" can never select a sponsorship-required option
+    - [ ] Value → option mapping by **meaning** (accepted wordings), never raw string equality; opposite-pair test included
+    - [ ] Test cases built from **real Greenhouse `?questions=true` texts**, committed as fixtures (tests run offline)
+    - [ ] Sensitive categories (V6) trigger **zero LLM calls** — routed to fixed profile values
+  - *Verification:* `pytest` on the matcher/mapping tests (names at implementation); full `make lint` + `make test`
+  - *Dependencies:* Tasks 7 (V7), 8 (store for saved answers)
+  - *Files:* `jobagent/matcher/` + committed question-text fixtures — names at implementation
+  - *Scope:* L
+
+- [ ] **Task 11: `add-research-doc-skeleton`** — `docs/research.md` skeleton (≤5pp) answering Q1, 2, 3, 5, 6, 8; measured numbers left as explicit Phase-4 slots.
+  - *Acceptance criteria:*
+    - [ ] All six skeleton questions present with structure; Q6 existing-tools survey cites Playwright (substrate), Stagehand/Agent-E (borrow), browser-use/Skyvern/computer-use (the paradigm we beat), UiPath record-replay + OPAL/form-taxonomy + WebLists/TESSARA (closest prior work + gap: per-field playbook, zero-LLM replay, transfer, self-heal, honest token accounting)
+    - [ ] Q8 roadmap (week 1 / month 1 / month 3); every measured-number slot explicitly marked "measured in Phase 4" — **no estimates**
+  - *Verification:* read-through vs `docs/plan.md` "Research doc"; full `make lint` + `make test`
+  - *Dependencies:* none (parallelizable; kept serial per PR-approval workflow)
+  - *Files:* `docs/research.md`
+  - *Scope:* S
+
+**Checkpoint D — Phase 2 exit check (user present):**
+- [ ] Full suite green; V7 matcher-safety tests pass against `specs/validation.md`; determinism (two identical replay action logs) asserted
+- [ ] **Exit check:** second Greenhouse company filled with **near-zero tokens**; two replays give identical action logs — result logged in `PHASES.md`; user approves → Phase 3 starts
+- [ ] Time gate: Phase 3 starts by 2026-12-03 02:27 PKT — cut order if behind: Baseline B → mock extras; **never cut**: validation layer, real-form replay
+
+## Beyond Phase 2 (not in this plan)
+
+Phases 3–4 (transfer/heal, metrics + Baseline B, research-doc measured numbers, README, Dockerfile, demo video, packaging) follow `docs/plan.md` — re-plan at Checkpoint D. Cut order if behind: Baseline B → mock extras; **never cut**: validation layer, real-form replay.
 
 ## Risks and Mitigations
 
