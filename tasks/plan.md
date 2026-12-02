@@ -138,15 +138,16 @@ Context: `docs/plan.md` (Phase 2, Key mechanics, Demo scenarios, Research doc). 
   - *Files:* `jobagent/replay/` + tests — names at implementation
   - *Scope:* M
 
-- [ ] **Task 10: `add-question-matcher`** — question matcher + profile facts + value→dropdown-option mapping by meaning; V7 safety tested.
+- [x] **Task 10: `add-question-matcher`** — question matcher + profile facts + value→dropdown-option mapping by meaning; V7 safety tested.
   - *Acceptance criteria:*
-    - [ ] Normalization (casefold) + rapidfuzz + token-set overlap + synonym table (seeded: US ↔ United States, "right to work" ↔ "authorized to work", …) against a ~15-entry canonical question list; **no embeddings unless tests fail**
-    - [ ] Fact questions map via each fact's `accepted_wordings`; known questions → saved answers; truly new question → one metered AI call → V1-validated → saved (V5) → immediate re-run at **0 calls**
-    - [ ] Minimum score **0.82 starting guess tuned with the tests**
-    - [ ] V7 guard keywords + opposite-pair tests: authorized-to-work ↔ require-sponsorship, relocate ↔ no-relocate, veteran ↔ not — a "yes" can never select a sponsorship-required option
-    - [ ] Value → option mapping by **meaning** (accepted wordings), never raw string equality; opposite-pair test included
-    - [ ] Test cases built from **real Greenhouse `?questions=true` texts**, committed as fixtures (tests run offline)
-    - [ ] Sensitive categories (V6) trigger **zero LLM calls** — routed to fixed profile values
+    - [x] Normalization (casefold) + rapidfuzz + token-set overlap + synonym table (seeded: US ↔ United States, "right to work" ↔ "authorized to work", …) against a ~15-entry canonical question list; **no embeddings unless tests fail**
+    - [x] Fact questions map via each fact's `accepted_wordings`; known questions → saved answers; truly new question → one metered AI call → V1-validated → saved (V5) → immediate re-run at **0 calls**
+    - [x] Minimum score **0.82 starting guess tuned with the tests**
+    - [x] V7 guard keywords + opposite-pair tests: authorized-to-work ↔ require-sponsorship, relocate ↔ no-relocate, veteran ↔ not — a "yes" can never select a sponsorship-required option
+    - [x] Value → option mapping by **meaning** (accepted wordings), never raw string equality; opposite-pair test included
+    - [x] Test cases built from **real Greenhouse `?questions=true` texts**, committed as fixtures (tests run offline)
+    - [x] Sensitive categories (V6) trigger **zero LLM calls** — routed to fixed profile values
+    - [x] `ReplayExecutor` fall-through widened beyond `kind == "text"`: required select/radio/checkbox fields route through the matcher with value→option mapping applied (Task 9 review FYI — `jobagent/replay/executor.py` text-only filter lifted)
   - *Verification:* `pytest` on the matcher/mapping tests (names at implementation); full `make lint` + `make test`
   - *Dependencies:* Tasks 7 (V7), 8 (store for saved answers)
   - *Files:* `jobagent/matcher/` + committed question-text fixtures — names at implementation

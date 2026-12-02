@@ -327,3 +327,39 @@ def test_free_text_templates_decline_blank_context_values() -> None:
     # template renders, but the used value is blank → None, never "I want to join  because…"
     assert templates.answer_for("Why do you want to work here?", {"company": ""}) is None
     assert templates.answer_for("Why this role?", {"role": " "}) is None
+
+
+def test_replay_falls_through_for_select_and_radio_via_matcher(sessions, tmp_path: Path) -> None:
+    """Task 10 AC: required select/radio fields route through the matcher (widened loop)."""
+    page = """<!doctype html><html><body><form>
+      <label for="q1">Custom question one?</label>
+      <select id="q1" name="q1" aria-required="true"><option>Yes</option><option>No</option></select>
+      <fieldset>
+        <legend>Custom question two?</legend>
+        <label><input type="radio" name="cq2" value="Yes" required> Yes</label>
+        <label><input type="radio" name="cq2" value="No"> No</label>
+      </fieldset>
+      <button type="submit">Submit application</button>
+    </form></body></html>"""
+    (tmp_path / "index.html").write_text(page, encoding="utf-8")
+    handler = partial(SimpleHTTPRequestHandler, directory=str(tmp_path))
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{server.server_address[1]}/index.html"
+    try:
+        with BrowserSession(expected_domain="127.0.0.1") as session:
+            session.goto(url)
+            family = ats_family(url, session.snapshot())
+        # empty playbook for this family: everything must come from the matcher
+        store = PlaybookStore(root=tmp_path / "store")
+        store.save(PlaybookBuilder(family).build())
+
+        session = sessions(expected_domain="127.0.0.1")
+        result = _executor(session, store, matcher=lambda q: "Yes").run(url)
+        assert result.ok, (result.failed, result.unfilled)
+        assert session.page.select_option("#q1", label="Yes") is not None  # select filled
+        assert session.page.locator('[name="cq2"][value="Yes"]').is_checked()  # radio filled
+        assert {a.source for a in result.actions} == {"matcher"}
+        assert {a.action for a in result.actions} == {"select_option", "check"}
+    finally:
+        server.shutdown()
