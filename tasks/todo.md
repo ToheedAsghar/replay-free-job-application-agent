@@ -42,7 +42,7 @@ Context: tasks/plan.md · one branch + one PR per task · user approves every me
 
 - [x] **Task 7: add-v5-v7-validation-spec** — V5/V6/V7 rule text into `specs/validation.md`, staging notes removed; spec first
   - Deps: none · Scope: S · AC + verification: tasks/plan.md
-- [ ] **Task 8: add-recorder-and-playbook-store** — per-field playbook + per-selector-type success counters + fingerprint + gitignored store; V5 storage-diff test
+- [x] **Task 8: add-recorder-and-playbook-store** — per-field playbook + per-selector-type success counters + fingerprint + gitignored store; V5 storage-diff test
   - Deps: Task 7 · Scope: M
 - [ ] **Task 9: add-replay-executor** — per-field routing + free-text templates, 0-LLM replay, determinism (two identical action logs)
   - Deps: Task 8 · Scope: M
