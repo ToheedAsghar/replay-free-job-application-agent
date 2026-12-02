@@ -153,10 +153,10 @@ Context: `docs/plan.md` (Phase 2, Key mechanics, Demo scenarios, Research doc). 
   - *Files:* `jobagent/matcher/` + committed question-text fixtures — names at implementation
   - *Scope:* L
 
-- [ ] **Task 11: `add-research-doc-skeleton`** — `docs/research.md` skeleton (≤5pp) answering Q1, 2, 3, 5, 6, 8; measured numbers left as explicit Phase-4 slots.
+- [x] **Task 11: `add-research-doc-skeleton`** — `docs/research.md` skeleton (≤5pp) answering Q1, 2, 3, 5, 6, 8; measured numbers left as explicit Phase-4 slots.
   - *Acceptance criteria:*
-    - [ ] All six skeleton questions present with structure; Q6 existing-tools survey cites Playwright (substrate), Stagehand/Agent-E (borrow), browser-use/Skyvern/computer-use (the paradigm we beat), UiPath record-replay + OPAL/form-taxonomy + WebLists/TESSARA (closest prior work + gap: per-field playbook, zero-LLM replay, transfer, self-heal, honest token accounting)
-    - [ ] Q8 roadmap (week 1 / month 1 / month 3); every measured-number slot explicitly marked "measured in Phase 4" — **no estimates**
+    - [x] All six skeleton questions present with structure; Q6 existing-tools survey cites Playwright (substrate), Stagehand/Agent-E (borrow), browser-use/Skyvern/computer-use (the paradigm we beat), UiPath record-replay + OPAL/form-taxonomy + WebLists/TESSARA (closest prior work + gap: per-field playbook, zero-LLM replay, transfer, self-heal, honest token accounting)
+    - [x] Q8 roadmap (week 1 / month 1 / month 3); every measured-number slot explicitly marked "measured in Phase 4" — **no estimates**
   - *Verification:* read-through vs `docs/plan.md` "Research doc"; full `make lint` + `make test`
   - *Dependencies:* none (parallelizable; kept serial per PR-approval workflow)
   - *Files:* `docs/research.md`
