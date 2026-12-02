@@ -1,0 +1,21 @@
+{
+  "provenance": "Real Greenhouse question texts pulled from boards-api.greenhouse.io/v1/boards/reddit/jobs/8379092?questions=true (captured 2026-12-02, the Phase 1 exit-check job) plus profile accepted wordings. Committed so matcher tests run fully offline.",
+  "questions": [
+    {"text": "Are you currently authorized to work in the U.S.?", "target": "fact:work_authorization"},
+    {"text": "Do you have the right to work in the US?", "target": "fact:work_authorization"},
+    {"text": "Are you legally authorized to work in the United States?", "target": "fact:work_authorization"},
+    {"text": "Do you now, or will you in the future, require immigration sponsorship to work at Reddit?", "target": "fact:sponsorship_needed"},
+    {"text": "Will you require visa sponsorship?", "target": "fact:sponsorship_needed"},
+    {"text": "Do you need sponsorship?", "target": "fact:sponsorship_needed"},
+    {"text": "Are you willing to relocate?", "target": "fact:willing_to_relocate"},
+    {"text": "Are you open to relocation?", "target": "fact:willing_to_relocate"},
+    {"text": "How did you hear about this job?", "target": "sensitive:how_did_you_hear"},
+    {"text": "What gender identity do you most closely identify with?", "target": "sensitive:gender"},
+    {"text": "Are you a veteran/have you served in the military?", "target": "sensitive:veteran_status"},
+    {"text": "Do you live with a disability (as outlined by the ADA)?", "target": "sensitive:disability"},
+    {"text": "What sexual orientation do you most closely identify with?", "target": "sensitive:lgbtq"},
+    {"text": "Please select up to 2 ethnicities that you most closely identify with.", "target": "sensitive:race"},
+    {"text": "Why do you want to work here?", "target": "template:why_this_company"},
+    {"text": "Why this role?", "target": "template:why_this_role"}
+  ]
+}

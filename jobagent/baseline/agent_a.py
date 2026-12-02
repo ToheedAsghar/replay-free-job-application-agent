@@ -55,7 +55,7 @@ logger = logging.getLogger(__name__)
 SENSITIVE_MARKERS: dict[str, tuple[str, str]] = {
     "gender": (r"\bgender\b", "gender"),
     "race": (r"\brace\b", "race"),
-    "ethnicity": (r"\bethnicity\b", "race"),
+    "ethnicity": (r"\bethnicit(?:y|ies)\b", "race"),
     "disability": (r"\bdisability\b", "disability"),
     "veteran": (r"\bveterans?\b", "veteran_status"),
     "salary": (r"\bsalary\b", "salary"),

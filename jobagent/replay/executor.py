@@ -18,6 +18,7 @@ from typing import Any
 from jobagent.baseline.agent_a import build_field_index
 from jobagent.browser.dom import esc, kind_for, radio_label, read_field, resolve_radio_value
 from jobagent.browser.session import BrowserSession
+from jobagent.matcher.mapping import forbidden_options_for, map_value_to_option
 from jobagent.recorder import PlaybookStore, ats_family
 from jobagent.recorder.builder import SelectorStrategy
 from jobagent.replay.templates import FreeTextTemplates
@@ -207,29 +208,62 @@ class ReplayExecutor:
             filled.add(matched_key)  # the PAGE's key — see _match_entry
             actions.append(ReplayAction(matched_key, step.action, step.value, "playbook"))
 
-        # remaining required fields: code template → caller's matcher → honest report
+        # remaining required fields: code template (text) → caller's matcher → honest
+        # report. Widened for Task 10: select/radio/checkbox route through the matcher
+        # with value→option mapping (V7) applied before execution.
         for key in keys:
             if key in filled or key not in index:
                 continue
             entry = index[key]
-            if not entry.get("required") or entry["kind"] != "text":
+            if not entry.get("required") or entry["kind"] not in ("text", "select", "radio", "checkbox"):
                 continue
-            answer = self.templates.answer_for(key, self.context)
+            kind = entry["kind"]
+            answer = self.templates.answer_for(key, self.context) if kind == "text" else None
             source = "template"
             if answer is None and self.matcher is not None:
                 answer = self.matcher(key)
                 source = "matcher"
             if answer is None:
                 continue  # reported below
+            action = "fill_text"
+            if kind == "select":
+                action = "select_option"
+                mapped = map_value_to_option(
+                    str(answer), entry.get("options", []), forbidden=forbidden_options_for(key)
+                )
+                if mapped is None:
+                    failed.append(f"{key}: value {answer!r} maps to no option (V7 guards/threshold)")
+                    continue
+                answer = mapped
+            elif kind == "radio":
+                action = "check"
+                mapped = map_value_to_option(
+                    str(answer),
+                    [str(label) for label in entry.get("labels", [])],
+                    forbidden=forbidden_options_for(key),
+                )
+                if mapped is None:
+                    failed.append(f"{key}: value {answer!r} maps to no option (V7 guards/threshold)")
+                    continue
+                answer = mapped
+            elif kind == "checkbox":
+                normalized_answer = str(answer).strip().casefold()
+                if normalized_answer in {"yes", "true", "1", "checked", "y"}:
+                    action = "check"
+                elif normalized_answer in {"no", "false", "0", "unchecked", "n"}:
+                    action = "uncheck"
+                else:
+                    failed.append(f"{key}: value {answer!r} is not a check/uncheck answer (V7 mapping)")
+                    continue
             selector = entry["selector"]
             try:
-                self._execute_and_verify(key, "fill_text", str(answer), entry, selector)
+                self._execute_and_verify(key, action, str(answer), entry, selector)
             except Exception as exc:  # noqa: BLE001
                 logger.warning("replay failed for %r: %s", key, exc)
                 failed.append(f"{key} (via {selector!r}): {exc}")
                 continue
             filled.add(key)
-            actions.append(ReplayAction(key, "fill_text", str(answer), source))
+            actions.append(ReplayAction(key, action, str(answer), source))
 
         # final V2 re-read of every filled field — catches page-side overwrites
         # (e.g. auto-fill clobbering earlier fields after an upload)

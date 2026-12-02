@@ -46,7 +46,7 @@ Context: tasks/plan.md · one branch + one PR per task · user approves every me
   - Deps: Task 7 · Scope: M
 - [x] **Task 9: add-replay-executor** — per-field routing + free-text templates, 0-LLM replay, determinism (two identical action logs)
   - Deps: Task 8 · Scope: M
-- [ ] **Task 10: add-question-matcher** — rapidfuzz + token-set + synonyms, 0.82 tuned via tests, guard words + opposite pairs (V7), real Greenhouse `?questions=true` fixtures; value→option by meaning; sensitive → 0 LLM calls
+- [x] **Task 10: add-question-matcher** — rapidfuzz + token-set + synonyms, 0.82 tuned via tests, guard words + opposite pairs (V7), real Greenhouse `?questions=true` fixtures; value→option by meaning; sensitive → 0 LLM calls; widen replay fall-through beyond text fields
   - Deps: Tasks 7–8 · Scope: L
 - [ ] **Task 11: add-research-doc-skeleton** — `docs/research.md` skeleton (Q1, 2, 3, 5, 6, 8); measured numbers marked for Phase 4, no estimates
   - Deps: none · Scope: S
