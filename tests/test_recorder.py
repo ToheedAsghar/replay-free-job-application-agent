@@ -88,6 +88,8 @@ def test_ranked_strategies_resolve_in_dom(tmp_path: Path) -> None:
       <label for="full_name">Full name</label>
       <input id="full_name" name="full_name" type="text">
       <input id="weird.id[0]" name="weird" type="text" aria-label="Weird field">
+      <input id="after_label" name="after_label" type="checkbox">
+      <label for="after_label">I agree</label>
       <button type="button">Save draft</button>
     </form></body></html>"""
     (tmp_path / "index.html").write_text(page, encoding="utf-8")
@@ -102,6 +104,8 @@ def test_ranked_strategies_resolve_in_dom(tmp_path: Path) -> None:
             {"tag": "input", "type": "text", "id": "full_name", "name": "full_name", "label": "Full name"},
             {"tag": "input", "type": "text", "id": "weird.id[0]", "name": "weird", "label": "Weird field"},
             {"tag": "button", "id": "", "text": "Save draft"},
+            # label AFTER its control: the label-xpath must not grab a neighbour
+            {"tag": "input", "type": "checkbox", "id": "after_label", "name": "after_label", "label": "I agree"},
         ]
         for field in snapshot_fields:
             strategies = ranked_strategies(field)
@@ -110,6 +114,19 @@ def test_ranked_strategies_resolve_in_dom(tmp_path: Path) -> None:
                 assert session.page.locator(strategy.selector).count() >= 1, (
                     f"{strategy.type} selector {strategy.selector!r} resolved nothing for {field}"
                 )
+        # the label strategy resolves THE control, not the next one over
+        for field, expected_id in (
+            (
+                {"tag": "input", "type": "text", "id": "full_name", "name": "full_name", "label": "Full name"},
+                "full_name",
+            ),
+            (
+                {"tag": "input", "type": "checkbox", "id": "after_label", "name": "after_label", "label": "I agree"},
+                "after_label",
+            ),
+        ):
+            label_strategy = next(s for s in ranked_strategies(field) if s.type == "role+label")
+            assert session.page.locator(label_strategy.selector).first.get_attribute("id") == expected_id
     finally:
         session.close()
         server.shutdown()

@@ -65,16 +65,21 @@ def _xpath_literal(value: str) -> str:
 
 
 def _label_xpath(label: str, element_id: str) -> str:
-    """Resolve the control a label points at: <label for=…> sibling, implicit wrap, or aria-label."""
+    """Resolve the control a label points at: <label for=…> before OR after it, implicit wrap, or aria-label.
+
+    The `<label for>` arms are guarded with `@id` on **both** axes: ids are unique
+    per document, so the union can only ever match the named control — a label that
+    follows its input (common for checkboxes) resolves via `preceding::` without
+    risk of grabbing the neighbouring control.
+    """
+    node = "*[self::input or self::select or self::textarea]"
     arms: list[str] = []
     if element_id:
-        arms.append(
-            f"//label[@for={_xpath_literal(element_id)}]/following::*[self::input or self::select or self::textarea][1]"
-        )
+        id_literal = _xpath_literal(element_id)
+        arms.append(f"//label[@for={id_literal}]/following::{node}[@id={id_literal}][1]")
+        arms.append(f"//label[@for={id_literal}]/preceding::{node}[@id={id_literal}][1]")
     if label:
-        arms.append(
-            f"//label[normalize-space()={_xpath_literal(label)}]/*[self::input or self::select or self::textarea]"
-        )
+        arms.append(f"//label[normalize-space()={_xpath_literal(label)}]/descendant::{node}")
         arms.append(f"//*[@aria-label={_xpath_literal(label)}]")
     return " | ".join(arms)
 
