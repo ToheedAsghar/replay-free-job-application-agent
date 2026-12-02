@@ -1048,3 +1048,92 @@ def test_post_loop_verify_survives_all_fields_unmounting(tmp_path: Path) -> None
         assert gate.ok, gate.failed_checks
     finally:
         server.shutdown()
+
+
+# ── exit-check prep: recorder wiring (learn-once seam) ──
+
+
+def test_baseline_a_records_verified_actions_to_playbook(tmp_path: Path, mock_url: str) -> None:
+    """Demo 1 mechanic: a full AI run + recorder → per-field playbook (V5: verified only)."""
+    from jobagent.recorder import PlaybookBuilder
+
+    run_id = "record-run"
+    builder = PlaybookBuilder("greenhouse")
+    client, _ = _script_client(tmp_path, run_id, _happy_script())
+    with BrowserSession(expected_domain="127.0.0.1", allow_submit=True) as session:
+        agent = _agent(client, session, run_id)
+        agent.builder = builder
+        gate = agent.run(mock_url)
+    assert gate.ok, gate.failed_checks
+
+    playbook = builder.build()
+    by_field = {step.field: step for step in playbook.steps}
+    assert by_field["Full name"].value == "Jordan Example"
+    assert by_field["Full name"].action == "fill_text"
+    assert by_field["Resume"].action == "upload_file"
+    assert by_field["Are you authorized to work in the United States?"].value == "Yes"
+    # every recorded step carries at least one successful strategy (V5: verified-only);
+    # zero-success candidates are seeded fallbacks by design
+    assert all(any(s.successes >= 1 for s in step.strategies) for step in playbook.steps)
+    # clicks are never recorded (replay is fill-only)
+    assert all(step.action != "click" for step in playbook.steps)
+
+
+def test_main_record_then_replay_runner_roundtrip(
+    tmp_path: Path, mock_url: str, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    """agent_a.main(--record) → replay runner finds the SAME family and reports IDENTICAL."""
+    import jobagent.baseline.agent_a as agent_mod
+    from jobagent.replay.__main__ import main as replay_main
+
+    scripted, _ = _script_client(tmp_path, "roundtrip", _happy_script())
+    monkeypatch.setattr(agent_mod, "LLMClient", lambda meter=None, run_id="": scripted)
+    store_root = tmp_path / "store"
+
+    code = agent_mod.main([mock_url, "--mock", "--record", "--store-root", str(store_root), "--run-id", "roundtrip"])
+    assert code == 0
+    assert "playbook saved" in capsys.readouterr().out
+
+    code = replay_main(
+        [mock_url, "--store-root", str(store_root), "--no-ask", "--role", "Engineer", "--company", "Acme"]
+    )
+    out = capsys.readouterr().out
+    assert code == 0, out
+    assert "REPLAY DETERMINISM: IDENTICAL" in out
+    assert "LLM calls during replay: 0" in out
+
+
+def test_failed_run_does_not_overwrite_a_working_playbook(
+    tmp_path: Path, mock_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A gate-failed run must never clobber an existing playbook."""
+    import jobagent.baseline.agent_a as agent_mod
+
+    # a known-good playbook for the family, already in the store
+    from jobagent.recorder import PlaybookBuilder, PlaybookStore
+    from jobagent.recorder import ats_family as family_of
+
+    seed_builder = PlaybookBuilder("tmp-family")
+    with BrowserSession(expected_domain="127.0.0.1", allow_submit=True) as session:
+        session.goto(mock_url)
+        seed_builder.ats_family = family_of(mock_url, session.snapshot())
+    seed_builder.record_success(
+        field="City",
+        action="fill_text",
+        value="Springfield",
+        selector='[id="city"]',
+        selector_type="css",
+        verified=True,
+    )
+    store_root = tmp_path / "store"
+    store = PlaybookStore(root=store_root)
+    seeded = store.save(seed_builder.build())
+    before = seeded.read_bytes()
+
+    bad_script = list(_happy_script())
+    bad_script[3] = json.dumps({"action": "fill_text", "field": "City", "value": "Wrongtown"})  # gate fails
+    scripted, _ = _script_client(tmp_path, "failing-run", bad_script)
+    monkeypatch.setattr(agent_mod, "LLMClient", lambda meter=None, run_id="": scripted)
+    code = agent_mod.main([mock_url, "--mock", "--record", "--store-root", str(store_root), "--run-id", "failing-run"])
+    assert code == 1
+    assert seeded.read_bytes() == before  # untouched

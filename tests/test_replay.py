@@ -7,6 +7,7 @@ Determinism and 0-token replay are Phase 2 exit-check mechanics (docs/plan.md).
 from __future__ import annotations
 
 import inspect
+import json
 import threading
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -19,6 +20,8 @@ from jobagent.browser.session import BrowserSession
 from jobagent.config import load_profile
 from jobagent.recorder import PlaybookBuilder, PlaybookStore, SelectorStrategy, ats_family
 from jobagent.replay import FreeTextTemplates, ReplayExecutor
+
+TEST_PRICING = {"gpt-4o-mini": {"input_per_1m": 0.15, "output_per_1m": 0.60}}
 
 PAGE = """<!doctype html><html><body><form>
   <label for="full_name">Full name</label>
@@ -390,3 +393,132 @@ def test_replay_checkbox_unrecognized_answer_fails_not_unchecks(sessions, tmp_pa
         assert not session.page.is_checked("#terms")  # never silently unchecked
     finally:
         server.shutdown()
+
+
+# ── exit-check prep: replay runner (python -m jobagent.replay) ──
+
+
+def test_replay_runner_twice_and_identical(tmp_path: Path, form_url: str, capsys) -> None:
+    """python -m jobagent.replay: two runs, 0 meter rows, IDENTICAL logs."""
+    from jobagent.replay.__main__ import main as replay_main
+
+    resume = tmp_path / "resume.pdf"
+    resume.write_bytes(b"%PDF-1.4")
+    family, playbook = _recorded_playbook(form_url, resume)
+    store_root = tmp_path / "store"
+    store = PlaybookStore(root=store_root)
+    store.save(playbook)
+    # the custom question is already known — replay stays at 0 calls and fully ok
+    store.save_answer(
+        question="What is your favorite color?",
+        raw='{"action": "fill_text", "field": "What is your favorite color?", "value": "Blue"}',
+        fields=["What is your favorite color?"],
+    )
+
+    code = replay_main(
+        [form_url, "--store-root", str(store_root), "--no-ask", "--role", "Engineer", "--company", "Acme"]
+    )
+    assert code == 0
+    out = capsys.readouterr().out
+    assert "REPLAY DETERMINISM: IDENTICAL" in out
+    assert "LLM calls during replay: 0" in out
+    assert f"ats_family: {family}" in out
+
+
+# ── review round: cross-company transfer, runner roundtrip, persistence safety ──
+
+
+TRANSFER_A = """<!doctype html><html><body><form>
+  <label for="alpha">Full name</label>
+  <input id="alpha" name="shared_name" aria-label="Full name" type="text" aria-required="true">
+  <fieldset>
+    <legend>Relocate?</legend>
+    <label><input type="radio" name="relocate" value="1" required> Yes</label>
+    <label><input type="radio" name="relocate" value="0"> No</label>
+  </fieldset>
+  <button type="submit">Submit application</button>
+</form></body></html>"""
+
+TRANSFER_B = """<!doctype html><html><body><form>
+  <label for="beta">Full name</label>
+  <input id="beta" name="shared_name" aria-label="Full name" type="text" aria-required="true">
+  <fieldset>
+    <legend>Relocate?</legend>
+    <label><input type="radio" name="relocate" value="true" required> Yes</label>
+    <label><input type="radio" name="relocate" value="false"> No</label>
+  </fieldset>
+  <button type="submit">Submit application</button>
+</form></body></html>"""
+
+
+def _serve(tmp_path: Path, page: str) -> tuple[str, ThreadingHTTPServer]:
+    (tmp_path / "index.html").write_text(page, encoding="utf-8")
+    handler = partial(SimpleHTTPRequestHandler, directory=str(tmp_path))
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return f"http://127.0.0.1:{server.server_address[1]}/index.html", server
+
+
+def test_learned_playbook_transfers_across_companies(tmp_path: Path, sessions) -> None:
+    """Learn on company A (value="1"), replay on company B (value="true", different ids)."""
+    from unittest.mock import MagicMock
+
+    from jobagent.baseline.agent_a import BaselineA
+    from jobagent.llm.client import LLMClient
+    from jobagent.llm.meter import Meter
+    from jobagent.recorder import ats_family
+
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    url_a, server_a = _serve(tmp_path / "a", TRANSFER_A)
+    url_b, server_b = _serve(tmp_path / "b", TRANSFER_B)
+
+    def scripted(contents: list[str]) -> LLMClient:
+        sdk = MagicMock()
+        sdk.chat.completions.create.side_effect = [
+            MagicMock(
+                usage=MagicMock(prompt_tokens=100, completion_tokens=50),
+                choices=[MagicMock(message=MagicMock(content=c))],
+            )
+            for c in contents
+        ]
+        return LLMClient(meter=Meter(path=tmp_path / "tokens.jsonl", pricing=TEST_PRICING), run_id="t", sdk=sdk)
+
+    script = [
+        json.dumps({"action": "fill_text", "field": "Full name", "value": "Jordan Example"}),
+        json.dumps({"action": "check", "field": "Relocate?", "value": "Yes"}),
+        json.dumps({"action": "click", "field": "Submit application"}),
+    ]
+    builder = PlaybookBuilder("placeholder-family")
+    client = scripted(script)
+    with BrowserSession(expected_domain="127.0.0.1", allow_submit=False) as session:
+        agent = BaselineA(
+            client=client, session=session, profile=load_profile(), run_id="learn-transfer", builder=builder
+        )
+        gate = agent.run(url_a)
+    assert gate.ok, gate.failed_checks
+    # finding 1: the builder family is snapshot-derived, not the bare host
+    with BrowserSession(expected_domain="127.0.0.1") as session:
+        session.goto(url_a)
+        assert builder.ats_family == ats_family(url_a, session.snapshot())
+
+    playbook = builder.build()
+    relocate = next(s for s in playbook.steps if s.field == "Relocate?")
+    # finding 2: the recorded value is the portable LABEL, not the raw DOM value "1"
+    assert relocate.value == "Yes"
+    # finding 4: ranked candidates are recorded alongside the executed strategy
+    name_step = next(s for s in playbook.steps if s.field == "Full name")
+    types = {s.type for s in name_step.strategies}
+    assert "role+label" in types and "name" in types  # portable candidates
+    assert any(s.successes >= 1 for s in name_step.strategies)  # winner keeps its counter
+
+    store = PlaybookStore(root=tmp_path / "store")
+    store.save(playbook)
+    session = sessions(expected_domain="127.0.0.1")
+    result = _executor(session, store, matcher=lambda q: None).run(url_b)
+    # learned fields transfer: label→value resolves "Yes"→"true" on B, portable selectors hit
+    assert result.ok, (result.failed, result.unfilled)
+    assert session.page.locator('[name="relocate"][value="true"]').is_checked()
+    assert session.page.input_value("#beta") == "Jordan Example"
+    server_a.shutdown()
+    server_b.shutdown()

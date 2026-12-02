@@ -301,3 +301,31 @@ def test_v5_store_refuses_unvalidated_steps(tmp_path) -> None:
         store.save(unvalidated)
     assert excinfo.value.rule == "V5"
     assert list(tmp_path.iterdir()) == []
+
+
+def test_absorb_preserves_zero_success_candidates(tmp_path) -> None:
+    """A brand-new field absorbed from another playbook keeps its fallback ladder."""
+    source = PlaybookBuilder("greenhouse")
+    source.record_success(
+        field="Email",
+        action="fill_text",
+        value="a@b.c",
+        selector='[id="email"]',
+        selector_type="css",
+        verified=True,
+        candidates=[SelectorStrategy("role+label", '[aria-label="Email"]'), SelectorStrategy("name", '[name="email"]')],
+    )
+    merged = PlaybookBuilder("greenhouse")
+    merged.record_success(
+        field="City",
+        action="fill_text",
+        value="Springfield",
+        selector='[id="city"]',
+        selector_type="css",
+        verified=True,
+    )
+    merged.absorb(source.build())
+    email = merged.build().step_for("Email")
+    assert email is not None
+    assert {s.type for s in email.strategies} == {"css", "role+label", "name"}
+    assert [s.type for s in email.strategies if s.successes >= 1] == ["css"]
