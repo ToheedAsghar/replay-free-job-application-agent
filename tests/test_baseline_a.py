@@ -1110,7 +1110,6 @@ def test_failed_run_does_not_overwrite_a_working_playbook(
     import jobagent.baseline.agent_a as agent_mod
 
     # a known-good playbook for the family, already in the store
-    family_client, _ = _script_client(tmp_path, "seed", _happy_script())
     from jobagent.recorder import PlaybookBuilder, PlaybookStore
     from jobagent.recorder import ats_family as family_of
 

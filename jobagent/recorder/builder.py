@@ -177,6 +177,8 @@ class PlaybookBuilder:
         playbook material).
         """
         for step in playbook.steps:
+            fallbacks = [SelectorStrategy(s.type, s.selector, 0) for s in step.strategies if s.successes < 1]
+            seeded = False
             for strategy in step.strategies:
                 for _ in range(max(int(strategy.successes), 0)):
                     self.record_success(
@@ -186,7 +188,10 @@ class PlaybookBuilder:
                         selector=strategy.selector,
                         selector_type=strategy.type,
                         verified=True,
+                        # brand-new fields must keep their zero-success fallback ladder too
+                        candidates=fallbacks if not seeded else None,
                     )
+                    seeded = True
 
     def build(self) -> Playbook:
         """Freeze the playbook: strategies ranked by successes desc (stable ties).

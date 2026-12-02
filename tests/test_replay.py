@@ -451,12 +451,12 @@ TRANSFER_B = """<!doctype html><html><body><form>
 </form></body></html>"""
 
 
-def _serve(tmp_path: Path, page: str) -> str:
+def _serve(tmp_path: Path, page: str) -> tuple[str, ThreadingHTTPServer]:
     (tmp_path / "index.html").write_text(page, encoding="utf-8")
     handler = partial(SimpleHTTPRequestHandler, directory=str(tmp_path))
     server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    return f"http://127.0.0.1:{server.server_address[1]}/index.html"
+    return f"http://127.0.0.1:{server.server_address[1]}/index.html", server
 
 
 def test_learned_playbook_transfers_across_companies(tmp_path: Path, sessions) -> None:
@@ -470,8 +470,8 @@ def test_learned_playbook_transfers_across_companies(tmp_path: Path, sessions) -
 
     (tmp_path / "a").mkdir()
     (tmp_path / "b").mkdir()
-    url_a = _serve(tmp_path / "a", TRANSFER_A)
-    url_b = _serve(tmp_path / "b", TRANSFER_B)
+    url_a, server_a = _serve(tmp_path / "a", TRANSFER_A)
+    url_b, server_b = _serve(tmp_path / "b", TRANSFER_B)
 
     def scripted(contents: list[str]) -> LLMClient:
         sdk = MagicMock()
@@ -520,3 +520,5 @@ def test_learned_playbook_transfers_across_companies(tmp_path: Path, sessions) -
     assert result.ok, (result.failed, result.unfilled)
     assert session.page.locator('[name="relocate"][value="true"]').is_checked()
     assert session.page.input_value("#beta") == "Jordan Example"
+    server_a.shutdown()
+    server_b.shutdown()
