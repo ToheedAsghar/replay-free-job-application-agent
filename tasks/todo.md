@@ -58,11 +58,11 @@ Context: tasks/plan.md · one branch + one PR per task · user approves every me
 
 Context: tasks/plan.md · one branch + one PR per task · user approves every merge · TDD · paste `make lint` + `make test` into every PR description. Started 2026-12-03 (hour-36 time gate missed — noted in `PHASES.md`).
 
-- [ ] **Task 12: add-self-healing-ladder** — rung (b) deterministic re-locate (entry selector → label/aria arms → rapidfuzz ≥0.82; sibling guard kept) + rung (c) ONE metered `repair` call → validate locator → execute playbook value → V2 → V5-patched playbook → re-run 0; re-scope failed-selector test (heal-logged vs genuinely-unlocatable)
+- [ ] **Task 12: add-self-healing-ladder** — rung (b) deterministic re-locate (entry selector → label/aria arms → rapidfuzz ≥0.82; sibling guard with stated anchor-ambiguity rule) + rung (c) ONE metered `repair` call (`gpt-4o`, `_llm_visible_snapshot`-filtered prompt, no `value` payload, sensitive-targeting replacements rejected per V6) → validate locator → execute playbook value → V2 → V5-patched playbook → re-run 0; **runs before `ask()`** (renamed fields repaired, never re-asked — assert 0 `new-question` rows on hard break); re-scope failed-selector test (heal-logged vs genuinely-unlocatable: dup names, no id, no unique label/aria)
   - Deps: none (PR #19 merged) · Scope: L
-- [ ] **Task 13: setup-break-surface** — `broken_page/`: saved real Greenhouse form `original.html` + deterministic `break.py` (soft/hard) + local serve helper + behave-like-real parity check vs committed live index; fallbacks documented (route interception → mock B); edge-cases.md entry
+- [ ] **Task 13: setup-break-surface** — `broken_page/`: saved real Greenhouse form `original.html` + deterministic `break.py` (soft rewires `<label for>` to renamed ids; hard +labels) + local serve helper + behave-like-real parity check vs committed live index; fallbacks documented (route interception → mock B); edge-cases.md entry
   - Deps: none · Scope: M
-- [ ] **Task 14: add-broken-flow-demo** — `demo/scenario4_broken.py`: learn intact → soft break heals 0 rows → hard break = exactly 1 repair row + re-keyed playbook (`--family` override on replay runner) → two re-runs 0 rows + IDENTICAL; self-asserting, prints measured numbers
+- [ ] **Task 14: add-broken-flow-demo** — `demo/scenario4_broken.py`: learn intact → soft break heals 0 rows → hard break = exactly 1 repair row + re-keyed playbook → two re-runs 0 rows + IDENTICAL; `--family` pinned on **both** soft and hard replays (local `ats_family` hashes labels — a label-less field changes it even on soft breaks); self-asserting, prints measured numbers
   - Deps: Tasks 12–13 · Scope: M
 
 ### Phase 3 exit check (user present)
