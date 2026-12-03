@@ -115,9 +115,11 @@ class ReplayExecutor:
         """
         page = self.session.page
         waited = 0
-        while waited < timeout_ms:
+        while True:
             if read_field(page, entry, value).strip():
                 return
+            if waited >= timeout_ms:
+                return  # genuine failure — _verify_only reads read_field next and fails V2 honestly
             page.wait_for_timeout(100)
             waited += 100
 
@@ -162,7 +164,14 @@ class ReplayExecutor:
             loc_a, loc_b = page.locator(selector_a), page.locator(selector_b)
             if loc_a.count() != 1 or loc_b.count() != 1:
                 return False
-            return bool(page.evaluate("([a, b]) => a === b", [loc_a.element_handle(), loc_b.element_handle()]))
+            # short timeout: count() above already proved presence — if the node
+            # detaches in between, fail the comparison instead of stalling 30s
+            return bool(
+                page.evaluate(
+                    "([a, b]) => a === b",
+                    [loc_a.element_handle(timeout=1_000), loc_b.element_handle(timeout=1_000)],
+                )
+            )
         except Exception:  # noqa: BLE001 — a malformed selector can never be "the same element"
             return False
 
