@@ -163,9 +163,9 @@ Context: `docs/plan.md` (Phase 2, Key mechanics, Demo scenarios, Research doc). 
   - *Scope:* S
 
 **Checkpoint D — Phase 2 exit check (user present):**
-- [ ] Full suite green; V7 matcher-safety tests pass against `specs/validation.md`; determinism (two identical replay action logs) asserted
-- [ ] **Exit check:** second Greenhouse company filled with **near-zero tokens**; two replays give identical action logs — result logged in `PHASES.md`; user approves → Phase 3 starts
-- [ ] Time gate: Phase 3 starts by 2026-12-03 02:27 PKT — cut order if behind: Baseline B → mock extras; **never cut**: validation layer, real-form replay
+- [x] Full suite green; V7 matcher-safety tests pass against `specs/validation.md`; determinism (two identical replay action logs) asserted
+- [x] **Exit check:** second Greenhouse company filled with **near-zero tokens**; two replays give identical action logs — result logged in `PHASES.md`; user approves → Phase 3 starts
+- [ ] Time gate: Phase 3 starts by 2026-12-03 02:27 PKT — cut order if behind: Baseline B → mock extras; **never cut**: validation layer, real-form replay — **MISSED**: exit check completed 2026-12-03 ~08:00 PKT (3 bug-fix cycles, PR #19); noted in `PHASES.md`
 
 ## Beyond Phase 2 (not in this plan)
 
