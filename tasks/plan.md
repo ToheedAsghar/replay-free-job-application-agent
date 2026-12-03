@@ -167,9 +167,48 @@ Context: `docs/plan.md` (Phase 2, Key mechanics, Demo scenarios, Research doc). 
 - [x] **Exit check:** second Greenhouse company filled with **near-zero tokens**; two replays give identical action logs — result logged in `PHASES.md`; user approves → Phase 3 starts
 - [ ] Time gate: Phase 3 starts by 2026-12-03 02:27 PKT — cut order if behind: Baseline B → mock extras; **never cut**: validation layer, real-form replay — **MISSED**: exit check completed 2026-12-03 ~08:00 PKT (3 bug-fix cycles, PR #19); noted in `PHASES.md`
 
-## Beyond Phase 2 (not in this plan)
+## Phase 3 — Transfer and heal
 
-Phases 3–4 (transfer/heal, metrics + Baseline B, research-doc measured numbers, README, Dockerfile, demo video, packaging) follow `docs/plan.md` — re-plan at Checkpoint D. Cut order if behind: Baseline B → mock extras; **never cut**: validation layer, real-form replay.
+Context: `docs/plan.md` Phase 3 + Demo scenario 4. **Already delivered in Phase 2 — no rework:** the new-field path (one metered call → V5-saved → 0 on re-run — proven in the exit check: "Preferred Name" cost 1 call · 363 tokens · $0.000063, then free) and paraphrased-question matching (matcher synonym table + `tests/test_matcher.py`). Phase 3 delivers the remaining two: the **self-healing ladder** and the **break-surface + broken-flow demo**. One branch + one PR per task; TDD; paste `make lint` + `make test` into every PR description. Cut order if behind: Baseline B → mock extras (both Phase 4); **never cut**: validation layer, real-form replay. Plan-sanctioned break-surface fallbacks if the primary copy misbehaves: route interception → mock variant B.
+
+- [ ] **Task 12: `add-self-healing-ladder`** — rungs (b)+(c) of the ladder (rung (a) = ranked strategy bundle, exists from Task 8; wrong-element guard from PR #19):
+  - **Rung (b) — deterministic re-locate, 0 calls:** when no recorded strategy resolves to the matched entry, re-locate by (i) the entry's own fresh-snapshot selector, else (ii) label/aria text from the playbook step's field — exact `@for` / aria-label / label-text arms, then rapidfuzz ≥ 0.82 (the V7-tuned threshold) against page labels. A re-located element that is **not** the matched entry (a sibling) is rejected — the entry wins (the PR #19 invariant).
+  - **Rung (c) — ONE metered repair call:** `jobagent/healing/repair.py`. Trigger: a matched step survives (a)+(b) with no unique locator, **or** a required/unaskable field is left unfilled while an unmatched playbook step of compatible action kind exists (label drift). ONE call per replay run (`purpose="repair"`) covering all failed steps: form-scoped snapshot + failed steps (field, action, value, failure reason) + page field list → JSON replacements `[{step_field, page_key, selector}]`. The AI supplies locators and key-mapping **only** — action and value always come from the playbook (no AI-authored content; no profile data in the prompt → V6 holds trivially). Validate every replacement before use: non-empty selector resolving to exactly one element (V1-analog locator check); execute the playbook's action/value; V2 read-back; only after locator-check + V2 pass → patch the playbook (re-key the step, record the selector with successes=1 — V5 storage-diff: rejected replacements never touch the store). Immediate re-run: 0 calls. Never repeated — the ladder is the only replay-repair path (V4 untouched: this is locator repair, not an AI-answer retry).
+  - **Test re-scope (flagged for review):** `test_replay_reports_failed_selector_without_silent_skip` encodes Phase 2's interim "broken recorded selector → fail" behavior; rung (b) supersedes it (a locatable field now heals). Re-scope to: (1) heal-when-locatable asserts the fill **and** the heal log line; (2) honest failure moves to the genuinely-unlocatable case (matched entry with an ambiguous selector — duplicate names, no ids — and strategies miss). The "no silent skips" AC is preserved: heals are logged, genuine failures still name the selectors tried.
+  - *Acceptance criteria:*
+    - [ ] soft break (ids renamed, labels intact): replay fills via rung (b) with **0** meter rows; heal logged
+    - [ ] hard break (ids + labels renamed): exactly **1** `repair` row (one call covers all failed steps) → playbook re-keyed + selectors recorded (V5 storage-diff asserted) → immediate re-run **0** rows
+    - [ ] two post-patch re-runs produce **IDENTICAL** action logs (determinism)
+    - [ ] a repair replacement failing the locator check (0 or ≥2 matches, empty) is rejected — store untouched (V5), field reported, no second call (no generic retry)
+    - [ ] sibling guard: a strategy or repair locator resolving to a different element than the matched entry is rejected (PR #19 invariant held)
+  - *Verification:* `pytest tests/test_healing.py` + the re-scoped `tests/test_replay.py`; full `make lint` + `make test`
+  - *Dependencies:* none (PR #19 merged ✓)
+  - *Files:* `jobagent/healing/{__init__,repair}.py`, `jobagent/replay/executor.py` (rungs b/c wiring), `jobagent/replay/__main__.py` (wire repair + meter), tests
+  - *Scope:* L
+
+- [ ] **Task 13: `setup-break-surface`** — `broken_page/` (plan's primary surface): `original.html` = saved local copy of a real Greenhouse form (captured from a live page via the browser session); `break.py` deterministically derives `soft.html` (ids+names renamed) and `hard.html` (ids+names+labels renamed); a small local serve helper; and the plan-mandated **behave-like-real check before any break test runs**: field-index parity (keys/kinds/required) between `original.html` and `expected_index.json` captured from the live page. Fallbacks documented, not built unless the copy misbehaves: Playwright route interception (rewrite the real page's HTML in flight) → mock variant B (cut-able per cut order). `docs/edge-cases.md` gains the surface entry (which surface is primary, fallback order, and the copy's external-script dependency noted honestly).
+  - *Acceptance criteria:*
+    - [ ] parity test passes: `original.html` field index == committed live-captured index (offline, no network in tests)
+    - [ ] `break.py` is deterministic (same input → same bytes) and changes only ids/names (soft) / + labels (hard)
+    - [ ] serve helper starts/stops cleanly in tests (no hardcoded ports)
+    - [ ] edge-cases.md names the surface + fallback order + external-script dependency
+  - *Verification:* pytest for parity + break determinism; full `make lint` + `make test`
+  - *Dependencies:* none (parallelizable with Task 12; kept serial per PR workflow)
+  - *Files:* `broken_page/{original.html,soft.html,hard.html,break.py,serve.py,expected_index.json}`, `docs/edge-cases.md`, tests
+  - *Scope:* M
+
+- [ ] **Task 14: `add-broken-flow-demo`** — `demo/scenario4_broken.py` (first `demo/` driver; `run_all.sh` + report are Phase 4): serve the intact copy → learn (fill-only, gate asserted, metered) → soft break → replay: assert **0** new meter rows + `result.ok` + heal logged → hard break → replay: assert exactly **1** `repair` row + playbook re-keyed (label changes alter `ats_family`'s DOM signature, so the replay runner gains an explicit `--family` override to keep pointing at the learned playbook) → two further replays: **0** rows each and **IDENTICAL** action logs. The driver self-asserts (non-zero exit on any violation) and prints measured numbers only (meter rows, tokens, $ read from `storage/runs/tokens.jsonl`).
+  - *Verification:* run the driver once locally — measured numbers feed the Phase 3 exit log; full `make lint` + `make test`
+  - *Dependencies:* Tasks 12, 13
+  - *Files:* `demo/scenario4_broken.py`, `jobagent/replay/__main__.py` (`--family` override), tests
+  - *Scope:* M
+
+**Checkpoint E — Phase 3 exit check (user present):**
+- [ ] A broken page heals, and the next run costs **zero tokens** — measured meter-row deltas from `storage/runs/tokens.jsonl`; result logged in `PHASES.md`; user approves → Phase 4 starts
+
+## Beyond Phase 3 (not in this plan)
+
+Phase 4 (Baseline B, three-way metrics table, research-doc measured numbers + finish, README, Dockerfile smoke run, demo video, deliverable packaging) follows `docs/plan.md` — re-plan at Checkpoint E. Cut order if behind: Baseline B → mock extras; **never cut**: validation layer, real-form replay.
 
 ## Risks and Mitigations
 

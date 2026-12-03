@@ -45,7 +45,7 @@ One branch + one PR per concern, squash merge, user approval before every merge.
 
 ## Phase 3 — Transfer and heal
 
-- **Start:** pending (must start by 2026-12-03 02:27 PKT)
+- **Start:** 2026-12-03 18:35 PKT (Phase 2 exit check merged in PRs #19/#20; time gate 02:27 PKT was missed — noted in the Phase 2 entry; re-planned at Checkpoint D in `plan-phase-3-tasks`)
 - **Exit check:** pending — broken page heals; next run costs zero tokens.
 
 ## Phase 4 — Compare and package

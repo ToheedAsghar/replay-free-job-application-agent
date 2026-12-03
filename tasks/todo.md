@@ -53,3 +53,17 @@ Context: tasks/plan.md · one branch + one PR per task · user approves every me
 
 ### Phase 2 exit check (user present)
 - [x] Second Greenhouse company filled with near-zero tokens; two replays give identical action logs — logged in `PHASES.md`; user approves → Phase 3
+
+# Phase 3 — Task List (remaining)
+
+Context: tasks/plan.md · one branch + one PR per task · user approves every merge · TDD · paste `make lint` + `make test` into every PR description. Started 2026-12-03 (hour-36 time gate missed — noted in `PHASES.md`).
+
+- [ ] **Task 12: add-self-healing-ladder** — rung (b) deterministic re-locate (entry selector → label/aria arms → rapidfuzz ≥0.82; sibling guard kept) + rung (c) ONE metered `repair` call → validate locator → execute playbook value → V2 → V5-patched playbook → re-run 0; re-scope failed-selector test (heal-logged vs genuinely-unlocatable)
+  - Deps: none (PR #19 merged) · Scope: L
+- [ ] **Task 13: setup-break-surface** — `broken_page/`: saved real Greenhouse form `original.html` + deterministic `break.py` (soft/hard) + local serve helper + behave-like-real parity check vs committed live index; fallbacks documented (route interception → mock B); edge-cases.md entry
+  - Deps: none · Scope: M
+- [ ] **Task 14: add-broken-flow-demo** — `demo/scenario4_broken.py`: learn intact → soft break heals 0 rows → hard break = exactly 1 repair row + re-keyed playbook (`--family` override on replay runner) → two re-runs 0 rows + IDENTICAL; self-asserting, prints measured numbers
+  - Deps: Tasks 12–13 · Scope: M
+
+### Phase 3 exit check (user present)
+- [ ] Broken page heals; the next run costs zero tokens — meter-row deltas logged in `PHASES.md`; user approves → Phase 4
