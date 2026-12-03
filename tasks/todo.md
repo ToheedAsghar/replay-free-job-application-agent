@@ -52,4 +52,4 @@ Context: tasks/plan.md · one branch + one PR per task · user approves every me
   - Deps: none · Scope: S
 
 ### Phase 2 exit check (user present)
-- [ ] Second Greenhouse company filled with near-zero tokens; two replays give identical action logs — logged in `PHASES.md`; user approves → Phase 3
+- [x] Second Greenhouse company filled with near-zero tokens; two replays give identical action logs — logged in `PHASES.md`; user approves → Phase 3
