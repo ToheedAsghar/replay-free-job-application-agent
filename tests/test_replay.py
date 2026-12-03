@@ -191,11 +191,166 @@ def test_replay_falls_through_to_unfilled_when_no_matcher(
     assert "Why do you want to work here?" not in result.unfilled  # template handled it
 
 
+def test_replay_matcher_failure_fails_one_field_not_the_run(
+    sessions, form_url: str, store_with_playbook: tuple[PlaybookStore, str]
+) -> None:
+    """A V4-exhausted AI answer (matcher raises) fails THAT field — the run completes."""
+    from jobagent.validation import ValidationError
+
+    store, _ = store_with_playbook
+
+    def matcher(question: str) -> str | None:
+        raise ValidationError("V1", "response is not valid JSON")
+
+    result = _executor(sessions(expected_domain="127.0.0.1"), store, matcher=matcher).run(form_url)
+    assert not result.ok
+    assert any("What is your favorite color?" in entry and "V1" in entry for entry in result.failed)
+    # every other field still replayed — one bad answer never aborts the run
+    assert {a.field for a in result.actions} >= {"Full name", "Email", "Resume", "Authorized?", "Relocate?"}
+
+
+def test_replay_run_limit_stops_whole_run_from_matcher(
+    sessions, form_url: str, store_with_playbook: tuple[PlaybookStore, str]
+) -> None:
+    """V8: a run limit raised inside the matcher propagates out of run() — a run
+    stop is never demoted to a per-field failure."""
+    from jobagent.validation.retry import RunLimitExceeded
+
+    store, _ = store_with_playbook
+
+    def matcher(question: str) -> str | None:
+        raise RunLimitExceeded("token cap", observed=999, limit=100)
+
+    with pytest.raises(RunLimitExceeded) as excinfo:
+        _executor(sessions(expected_domain="127.0.0.1"), store, matcher=matcher).run(form_url)
+    assert excinfo.value.check == "token cap"
+
+
 def test_replay_without_playbook_fails_with_family_report(sessions, form_url: str, tmp_path: Path) -> None:
     store = PlaybookStore(root=tmp_path / "empty-store")
     result = _executor(sessions(expected_domain="127.0.0.1"), store).run(form_url)
     assert not result.ok
     assert any("no playbook" in entry for entry in result.failed)
+
+
+def test_replay_stale_sibling_strategy_fills_matched_entry_not_sibling(sessions, tmp_path: Path) -> None:
+    """Poisoned playbook (learn-time key drift): the recorded selector points at the
+    cover-letter SIBLING of the matched entry. Replay must fill the matched entry's
+    own element (fresh-snapshot truth), never the sibling (observed on affirm)."""
+    page = """<!doctype html><html><body><form>
+      <label for="resume">Attach</label>
+      <input id="resume" name="resume" type="file" aria-required="true">
+      <label for="cover_letter">Attach</label>
+      <input id="cover_letter" name="cover_letter" type="file">
+      <button type="submit">Submit application</button>
+    </form></body></html>"""
+    (tmp_path / "index.html").write_text(page, encoding="utf-8")
+    handler = partial(SimpleHTTPRequestHandler, directory=str(tmp_path))
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{server.server_address[1]}/index.html"
+    try:
+        resume = tmp_path / "resume.pdf"
+        resume.write_bytes(b"%PDF-1.4")
+        with BrowserSession(expected_domain="127.0.0.1") as session:
+            session.goto(url)
+            family = ats_family(url, session.snapshot())
+        builder = PlaybookBuilder(family)
+        builder.record_success(  # recorded against the sibling — the drift the exit check found
+            field="Attach",
+            action="upload_file",
+            value=str(resume),
+            selector='[id="cover_letter"]',
+            selector_type="css",
+            verified=True,
+        )
+        store = PlaybookStore(root=tmp_path / "store")
+        store.save(builder.build())
+
+        session = sessions(expected_domain="127.0.0.1")
+        result = _executor(session, store).run(url)
+        assert result.ok, (result.failed, result.unfilled)
+        assert session.page.input_value("#resume").endswith("resume.pdf")  # matched entry filled
+        assert session.page.input_value("#cover_letter") == ""  # sibling never touched
+    finally:
+        server.shutdown()
+
+
+def test_resolve_strategies_skips_stale_sibling_for_valid_later_candidate(sessions, tmp_path: Path) -> None:
+    """A stale (wrong-element) candidate is skipped; the NEXT valid candidate wins
+    before any anchor fallback is considered."""
+    page = """<!doctype html><html><body><form>
+      <label for="resume">Attach</label>
+      <input id="resume" name="resume" type="file">
+      <label for="cover_letter">Attach</label>
+      <input id="cover_letter" name="cover_letter" type="file">
+    </form></body></html>"""
+    (tmp_path / "index.html").write_text(page, encoding="utf-8")
+    handler = partial(SimpleHTTPRequestHandler, directory=str(tmp_path))
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{server.server_address[1]}/index.html"
+    try:
+        session = sessions(expected_domain="127.0.0.1")
+        session.goto(url)
+        strategies = [
+            SelectorStrategy("css", '[id="cover_letter"]', 7),  # stale sibling (higher count, would win naively)
+            SelectorStrategy("css", '[id="resume"]', 1),  # valid — must be selected
+        ]
+        strategy, stale_seen = ReplayExecutor._resolve_strategies(session.page, strategies, anchor='[id="resume"]')
+        assert strategy is not None
+        assert strategy.selector == '[id="resume"]'  # skipped the stale one, no anchor fallback needed
+        assert stale_seen is False  # a valid candidate was found — no fallback signal
+    finally:
+        server.shutdown()
+
+
+def test_replay_upload_tolerates_transient_input_detach(sessions, tmp_path: Path) -> None:
+    """Greenhouse re-renders on upload: the file input detaches, then re-attaches with
+    the value (observed on job-boards.greenhouse.io/affirm). V2 must read the settled
+    page — a page wait, not an AI retry (V4 untouched)."""
+    page = """<!doctype html><html><body><form>
+      <label for="resume">Resume</label>
+      <input id="resume" name="resume" type="file" aria-required="true">
+      <button type="submit">Submit application</button>
+    </form>
+    <script>
+    document.getElementById('resume').addEventListener('change', function () {
+      const el = this, parent = el.parentElement;
+      parent.removeChild(el);  // React-style unmount right after selection
+      setTimeout(function () { parent.appendChild(el); }, 300);  // same node re-attaches with the value
+    });
+    </script></body></html>"""
+    (tmp_path / "index.html").write_text(page, encoding="utf-8")
+    handler = partial(SimpleHTTPRequestHandler, directory=str(tmp_path))
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{server.server_address[1]}/index.html"
+    try:
+        resume = tmp_path / "resume.pdf"
+        resume.write_bytes(b"%PDF-1.4")
+        with BrowserSession(expected_domain="127.0.0.1") as session:
+            session.goto(url)
+            family = ats_family(url, session.snapshot())
+        builder = PlaybookBuilder(family)
+        builder.record_success(
+            field="Resume",
+            action="upload_file",
+            value=str(resume),
+            selector='[id="resume"]',
+            selector_type="css",
+            verified=True,
+        )
+        store = PlaybookStore(root=tmp_path / "store")
+        store.save(builder.build())
+
+        session = sessions(expected_domain="127.0.0.1")
+        result = _executor(session, store).run(url)
+        assert result.ok, (result.failed, result.unfilled)
+        assert any(a.field == "Resume" and a.action == "upload_file" for a in result.actions)
+        assert session.page.input_value("#resume").endswith("resume.pdf")  # read-back truth
+    finally:
+        server.shutdown()
 
 
 def test_free_text_templates_render_or_decline() -> None:
@@ -396,6 +551,29 @@ def test_replay_checkbox_unrecognized_answer_fails_not_unchecks(sessions, tmp_pa
 
 
 # ── exit-check prep: replay runner (python -m jobagent.replay) ──
+
+
+def test_replay_ask_messages_include_feedback_and_exclude_sensitive() -> None:
+    """V4 retry feedback reaches the prompt; V6 sensitive answers never do (V6)."""
+    from jobagent.replay.__main__ import _ask_messages
+
+    profile = load_profile()
+    plain = _ask_messages("Describe your greatest failure", profile)[0]["content"]
+    assert "Describe your greatest failure" in plain
+    assert "Previous attempt failed" not in plain
+
+    retried = _ask_messages("Describe your greatest failure", profile, feedback="V1: response is not valid JSON")[0][
+        "content"
+    ]
+    assert "Previous attempt failed" in retried
+    assert "V1: response is not valid JSON" in retried  # the concrete error feeds the retry
+
+    # V6: every distinctive sensitive value stays out of the prompt, feedback or not
+    # (short generic values like "No" are skipped — they cannot be asserted absent in free text)
+    distinctive = {str(v) for v in profile["sensitive"].values() if len(str(v)) > 3}
+    for content in (plain, retried):
+        for value in distinctive:
+            assert value not in content
 
 
 def test_replay_runner_twice_and_identical(tmp_path: Path, form_url: str, capsys) -> None:

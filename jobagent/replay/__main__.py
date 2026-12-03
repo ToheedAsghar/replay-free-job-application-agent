@@ -29,31 +29,34 @@ from jobagent.replay.executor import ReplayExecutor
 from jobagent.replay.templates import FreeTextTemplates
 
 
-def _ask_messages(question: str, profile: dict) -> list[dict]:
-    """Prompt for a new question — public profile only (V6: `sensitive` never reaches the LLM)."""
+def _ask_messages(question: str, profile: dict, feedback: str | None = None) -> list[dict]:
+    """Prompt for a new question — public profile only (V6: `sensitive` never reaches the LLM).
+
+    Demands bare JSON with no prose/fences (V1 rejects anything else); `feedback`
+    carries V4's concrete error on the single retry.
+    """
     public = {key: value for key, value in profile.items() if key != "sensitive"}
-    return [
-        {
-            "role": "user",
-            "content": (
-                "Answer this job-application question with one JSON action: "
-                '{"action": "fill_text", "field": "<question>", "value": "<answer>"}. '
-                f"Profile (facts and standard fields — answer only from these): {json.dumps(public)}\n"
-                f"Question: {question}"
-            ),
-        }
-    ]
+    content = (
+        "Answer this job-application question. Reply with exactly one JSON object and nothing else "
+        "(no code fences, no prose): "
+        '{"action": "fill_text", "field": "<question>", "value": "<answer>"}. '
+        f"Profile (facts and standard fields — answer only from these): {json.dumps(public)}\n"
+        f"Question: {question}"
+    )
+    if feedback:
+        content += f"\nPrevious attempt failed: {feedback}\nFix it and reply again with exactly one JSON object."
+    return [{"role": "user", "content": content}]
 
 
-def _make_ask(run_id: str, meter: Meter, profile: dict) -> Callable[[str], str]:
+def _make_ask(run_id: str, meter: Meter, profile: dict) -> Callable[[str, str | None], str]:
     """One metered call per truly new question (V1-validated, V5-persisted by the resolver)."""
     client = LLMClient(meter=meter, run_id=run_id)
 
-    def ask(question: str) -> str:
+    def ask(question: str, feedback: str | None = None) -> str:
         return client.complete(
             purpose="new-question",
             model="gpt-4o-mini",
-            messages=_ask_messages(question, profile),
+            messages=_ask_messages(question, profile, feedback),
         )
 
     return ask

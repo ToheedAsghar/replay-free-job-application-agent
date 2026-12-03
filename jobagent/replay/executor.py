@@ -23,6 +23,7 @@ from jobagent.recorder import PlaybookStore, ats_family
 from jobagent.recorder.builder import SelectorStrategy
 from jobagent.replay.templates import FreeTextTemplates
 from jobagent.validation import ValidationError
+from jobagent.validation.retry import RunLimitExceeded
 from jobagent.validation.verify import verify_readback
 
 logger = logging.getLogger(__name__)
@@ -104,6 +105,24 @@ class ReplayExecutor:
         elif action == "uncheck":
             verify_readback(action_type="check", intended="unchecked", actual=read_field(self.session.page, entry))
 
+    def _await_upload_value(self, entry: dict[str, Any], value: str, timeout_ms: int = 5_000) -> None:
+        """Wait for an upload's read-back to become non-empty before V2 compares.
+
+        Greenhouse re-renders right after selection: the file input detaches, then the
+        same node re-attaches carrying `C:\\fakepath\\...` (observed on the affirm form).
+        This is a bounded page-settle wait — never an AI retry (V4 does not apply).
+        A genuine upload failure stays empty and fails V2 honestly after the timeout.
+        """
+        page = self.session.page
+        waited = 0
+        while True:
+            if read_field(page, entry, value).strip():
+                return
+            if waited >= timeout_ms:
+                return  # genuine failure — _verify_only reads read_field next and fails V2 honestly
+            page.wait_for_timeout(100)
+            waited += 100
+
     def _execute_and_verify(self, field: str, action: str, value: str, entry: dict[str, Any], selector: str) -> None:
         page = self.session.page
         kind = entry["kind"]
@@ -111,6 +130,7 @@ class ReplayExecutor:
             page.fill(selector, str(value))
         elif action == "upload_file":
             page.set_input_files(selector, str(value), timeout=10_000)
+            self._await_upload_value(entry, str(value))
         elif action == "select_option":
             if str(value) in entry.get("options", []):
                 page.select_option(selector, label=str(value))
@@ -138,17 +158,55 @@ class ReplayExecutor:
     # ── routing ───────────────────────────────────────────────────────────
 
     @staticmethod
-    def _resolve_strategies(page: Any, strategies: list[SelectorStrategy]) -> SelectorStrategy | None:
-        """First recorded strategy that matches the page (promotion already ranked them)."""
+    def _same_element(page: Any, selector_a: str, selector_b: str) -> bool:
+        """True when both selectors resolve to exactly one element and it is the same."""
+        try:
+            loc_a, loc_b = page.locator(selector_a), page.locator(selector_b)
+            if loc_a.count() != 1 or loc_b.count() != 1:
+                return False
+            # short timeout: count() above already proved presence — if the node
+            # detaches in between, fail the comparison instead of stalling 30s
+            return bool(
+                page.evaluate(
+                    "([a, b]) => a === b",
+                    [loc_a.element_handle(timeout=1_000), loc_b.element_handle(timeout=1_000)],
+                )
+            )
+        except Exception:  # noqa: BLE001 — a malformed selector can never be "the same element"
+            return False
+
+    @staticmethod
+    def _resolve_strategies(
+        page: Any, strategies: list[SelectorStrategy], anchor: str = ""
+    ) -> tuple[SelectorStrategy | None, bool]:
+        """First recorded strategy that matches the page AND the anchor element.
+
+        Returns (strategy, stale_seen). A strategy resolving to a different element
+        than the matched entry (`anchor`) is a stale learn-time recording — key drift
+        across snapshots (a transiently detached sibling re-labels keys) can point a
+        step at a SIBLING input; executing it would fill the wrong field while V2
+        verifies another. Such strategies are rejected and `stale_seen` is set so the
+        caller can fall back to the entry's own selector.
+        """
+        stale_seen = False
+        anchor_ok = False
+        try:
+            anchor_ok = bool(anchor) and page.locator(anchor).count() == 1
+        except Exception:  # noqa: BLE001 — an unresolvable anchor can neither confirm nor deny
+            anchor_ok = False
         for strategy in strategies:
             try:
                 # exactly one match: an ambiguous selector would hit Playwright's
                 # strict mode on execute, so fall through to the next candidate
-                if page.locator(strategy.selector).count() == 1:
-                    return strategy
+                if page.locator(strategy.selector).count() != 1:
+                    continue
+                if anchor_ok and not ReplayExecutor._same_element(page, strategy.selector, anchor):
+                    stale_seen = True  # resolves — but to a different field (the drift the exit check found)
+                    continue
             except Exception:  # noqa: BLE001 — a malformed selector falls through to the next candidate
                 continue
-        return None
+            return strategy, False
+        return None, stale_seen
 
     @staticmethod
     def _match_entry(step_field: str, index: dict[str, dict[str, Any]]) -> tuple[str, dict[str, Any]] | None:
@@ -193,12 +251,26 @@ class ReplayExecutor:
                 # snapshot entry + resolved option is the locator, not the recording
                 selector = entry["selector"]
             else:
-                strategy = self._resolve_strategies(self.session.page, step.strategies)
-                if strategy is None:
+                # anchor: strategies must resolve to THE MATCHED ENTRY's element —
+                # a recorded selector landing on a sibling input (learn-time key
+                # drift) would fill the wrong field while V2 verifies another
+                anchor = str(entry.get("selector") or "")
+                strategy, stale = self._resolve_strategies(self.session.page, step.strategies, anchor=anchor)
+                if strategy is not None:
+                    selector = strategy.selector
+                elif stale and anchor and self.session.page.locator(anchor).count() == 1:
+                    # the ladder is mis-keyed; the fresh snapshot knows where THIS
+                    # field lives — deterministic re-locate, zero tokens
+                    logger.warning(
+                        "recorded selectors for %r target another element — using the entry's own selector %s",
+                        matched_key,
+                        anchor,
+                    )
+                    selector = anchor
+                else:
                     selectors = ", ".join(s.selector for s in step.strategies) or "(none recorded)"
                     failed.append(f"{matched_key}: no recorded selector matched [{selectors}]")
                     continue
-                selector = strategy.selector
             try:
                 self._execute_and_verify(matched_key, step.action, step.value, entry, selector)
             except Exception as exc:  # noqa: BLE001 — reported per field, the run continues
@@ -221,7 +293,14 @@ class ReplayExecutor:
             answer = self.templates.answer_for(key, self.context) if kind == "text" else None
             source = "template"
             if answer is None and self.matcher is not None:
-                answer = self.matcher(key)
+                try:
+                    answer = self.matcher(key)
+                except RunLimitExceeded:
+                    raise  # V8: a run limit stops the whole run, it is not a field failure
+                except Exception as exc:  # noqa: BLE001 — V4-exhausted AI answer: fail THIS field, keep the run
+                    logger.warning("matcher failed for %r: %s", key, exc)
+                    failed.append(f"{key}: {exc}")
+                    continue
                 source = "matcher"
             if answer is None:
                 continue  # reported below
