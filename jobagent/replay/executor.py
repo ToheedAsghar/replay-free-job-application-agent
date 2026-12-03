@@ -156,17 +156,48 @@ class ReplayExecutor:
     # ── routing ───────────────────────────────────────────────────────────
 
     @staticmethod
-    def _resolve_strategies(page: Any, strategies: list[SelectorStrategy]) -> SelectorStrategy | None:
-        """First recorded strategy that matches the page (promotion already ranked them)."""
+    def _same_element(page: Any, selector_a: str, selector_b: str) -> bool:
+        """True when both selectors resolve to exactly one element and it is the same."""
+        try:
+            loc_a, loc_b = page.locator(selector_a), page.locator(selector_b)
+            if loc_a.count() != 1 or loc_b.count() != 1:
+                return False
+            return bool(page.evaluate("([a, b]) => a === b", [loc_a.element_handle(), loc_b.element_handle()]))
+        except Exception:  # noqa: BLE001 — a malformed selector can never be "the same element"
+            return False
+
+    @staticmethod
+    def _resolve_strategies(
+        page: Any, strategies: list[SelectorStrategy], anchor: str = ""
+    ) -> tuple[SelectorStrategy | None, bool]:
+        """First recorded strategy that matches the page AND the anchor element.
+
+        Returns (strategy, stale_seen). A strategy resolving to a different element
+        than the matched entry (`anchor`) is a stale learn-time recording — key drift
+        across snapshots (a transiently detached sibling re-labels keys) can point a
+        step at a SIBLING input; executing it would fill the wrong field while V2
+        verifies another. Such strategies are rejected and `stale_seen` is set so the
+        caller can fall back to the entry's own selector.
+        """
+        stale_seen = False
+        anchor_ok = False
+        try:
+            anchor_ok = bool(anchor) and page.locator(anchor).count() == 1
+        except Exception:  # noqa: BLE001 — an unresolvable anchor can neither confirm nor deny
+            anchor_ok = False
         for strategy in strategies:
             try:
                 # exactly one match: an ambiguous selector would hit Playwright's
                 # strict mode on execute, so fall through to the next candidate
-                if page.locator(strategy.selector).count() == 1:
-                    return strategy
+                if page.locator(strategy.selector).count() != 1:
+                    continue
+                if anchor_ok and not ReplayExecutor._same_element(page, strategy.selector, anchor):
+                    stale_seen = True  # resolves — but to a different field (the drift the exit check found)
+                    continue
             except Exception:  # noqa: BLE001 — a malformed selector falls through to the next candidate
                 continue
-        return None
+            return strategy, False
+        return None, stale_seen
 
     @staticmethod
     def _match_entry(step_field: str, index: dict[str, dict[str, Any]]) -> tuple[str, dict[str, Any]] | None:
@@ -211,12 +242,26 @@ class ReplayExecutor:
                 # snapshot entry + resolved option is the locator, not the recording
                 selector = entry["selector"]
             else:
-                strategy = self._resolve_strategies(self.session.page, step.strategies)
-                if strategy is None:
+                # anchor: strategies must resolve to THE MATCHED ENTRY's element —
+                # a recorded selector landing on a sibling input (learn-time key
+                # drift) would fill the wrong field while V2 verifies another
+                anchor = str(entry.get("selector") or "")
+                strategy, stale = self._resolve_strategies(self.session.page, step.strategies, anchor=anchor)
+                if strategy is not None:
+                    selector = strategy.selector
+                elif stale and anchor and self.session.page.locator(anchor).count() == 1:
+                    # the ladder is mis-keyed; the fresh snapshot knows where THIS
+                    # field lives — deterministic re-locate, zero tokens
+                    logger.warning(
+                        "recorded selectors for %r target another element — using the entry's own selector %s",
+                        matched_key,
+                        anchor,
+                    )
+                    selector = anchor
+                else:
                     selectors = ", ".join(s.selector for s in step.strategies) or "(none recorded)"
                     failed.append(f"{matched_key}: no recorded selector matched [{selectors}]")
                     continue
-                selector = strategy.selector
             try:
                 self._execute_and_verify(matched_key, step.action, step.value, entry, selector)
             except Exception as exc:  # noqa: BLE001 — reported per field, the run continues

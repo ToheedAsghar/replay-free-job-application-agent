@@ -216,6 +216,49 @@ def test_replay_without_playbook_fails_with_family_report(sessions, form_url: st
     assert any("no playbook" in entry for entry in result.failed)
 
 
+def test_replay_stale_sibling_strategy_fills_matched_entry_not_sibling(sessions, tmp_path: Path) -> None:
+    """Poisoned playbook (learn-time key drift): the recorded selector points at the
+    cover-letter SIBLING of the matched entry. Replay must fill the matched entry's
+    own element (fresh-snapshot truth), never the sibling (observed on affirm)."""
+    page = """<!doctype html><html><body><form>
+      <label for="resume">Attach</label>
+      <input id="resume" name="resume" type="file" aria-required="true">
+      <label for="cover_letter">Attach</label>
+      <input id="cover_letter" name="cover_letter" type="file">
+      <button type="submit">Submit application</button>
+    </form></body></html>"""
+    (tmp_path / "index.html").write_text(page, encoding="utf-8")
+    handler = partial(SimpleHTTPRequestHandler, directory=str(tmp_path))
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{server.server_address[1]}/index.html"
+    try:
+        resume = tmp_path / "resume.pdf"
+        resume.write_bytes(b"%PDF-1.4")
+        with BrowserSession(expected_domain="127.0.0.1") as session:
+            session.goto(url)
+            family = ats_family(url, session.snapshot())
+        builder = PlaybookBuilder(family)
+        builder.record_success(  # recorded against the sibling — the drift the exit check found
+            field="Attach",
+            action="upload_file",
+            value=str(resume),
+            selector='[id="cover_letter"]',
+            selector_type="css",
+            verified=True,
+        )
+        store = PlaybookStore(root=tmp_path / "store")
+        store.save(builder.build())
+
+        session = sessions(expected_domain="127.0.0.1")
+        result = _executor(session, store).run(url)
+        assert result.ok, (result.failed, result.unfilled)
+        assert session.page.input_value("#resume").endswith("resume.pdf")  # matched entry filled
+        assert session.page.input_value("#cover_letter") == ""  # sibling never touched
+    finally:
+        server.shutdown()
+
+
 def test_replay_upload_tolerates_transient_input_detach(sessions, tmp_path: Path) -> None:
     """Greenhouse re-renders on upload: the file input detaches, then re-attaches with
     the value (observed on job-boards.greenhouse.io/affirm). V2 must read the settled
