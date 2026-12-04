@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import inspect
 import json
+import logging
 import threading
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -163,7 +164,18 @@ def test_replay_is_deterministic_across_runs(
     assert first == second  # identical intent/value action logs, failed, and unfilled
 
 
-def test_replay_reports_failed_selector_without_silent_skip(sessions, form_url: str, tmp_path: Path) -> None:
+def _served(tmp_path: Path, html: str) -> tuple[ThreadingHTTPServer, str]:
+    """Serve one HTML page from tmp_path on an ephemeral port (test-local only)."""
+    (tmp_path / "index.html").write_text(html, encoding="utf-8")
+    handler = partial(SimpleHTTPRequestHandler, directory=str(tmp_path))
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server, f"http://127.0.0.1:{server.server_address[1]}/index.html"
+
+
+def test_replay_dead_strategy_heals_when_field_locatable(sessions, form_url: str, tmp_path: Path, caplog) -> None:
+    """Rung (b)(i): a dead recorded strategy heals via the entry's own fresh-snapshot
+    selector — logged as a heal, never a silent skip, zero LLM calls."""
     resume = tmp_path / "resume.pdf"
     resume.write_bytes(b"%PDF-1.4")
     family, playbook = _recorded_playbook(form_url, resume)
@@ -173,12 +185,100 @@ def test_replay_reports_failed_selector_without_silent_skip(sessions, form_url: 
     store = PlaybookStore(root=tmp_path / "store")
     store.save(playbook)
 
-    result = _executor(sessions(expected_domain="127.0.0.1"), store).run(form_url)
-    assert not result.ok
-    assert len(result.failed) == 1
-    assert "Email" in result.failed[0] and "email_typo" in result.failed[0]
-    # every other field still replayed — one failure doesn't abort the run
-    assert {a.field for a in result.actions} >= {"Full name", "Resume", "Authorized?", "Relocate?"}
+    session = sessions(expected_domain="127.0.0.1")
+    with caplog.at_level(logging.WARNING, logger="jobagent.replay.executor"):
+        result = _executor(session, store).run(form_url)
+    # healed: the field filled from the playbook value via the entry's own selector
+    assert session.page.input_value("#email") == "jordan.example@example.com"
+    assert any("heal" in record.message and "Email" in record.message for record in caplog.records)
+    # no failure for Email — and every other field still replayed
+    assert result.failed == ()
+    assert {a.field for a in result.actions} >= {"Full name", "Email", "Resume", "Authorized?", "Relocate?"}
+
+
+def test_replay_unlocatable_field_reports_failed_selector(sessions, tmp_path: Path, caplog) -> None:
+    """Rung (b) honest failure: a matched entry with an AMBIGUOUS selector (duplicate
+    names, no id) and no label/aria text to re-locate by, whose recorded strategies
+    miss — all three conditions asserted so this can never silently become a heal
+    case. The failure names the selectors tried (no silent skips)."""
+    page = """<!doctype html><html><body><form>
+      <input name="email" type="text">
+      <input name="email" type="text">
+      <button type="submit">Submit application</button>
+    </form></body></html>"""
+    server, url = _served(tmp_path, page)
+    try:
+        with BrowserSession(expected_domain="127.0.0.1") as session:
+            session.goto(url)
+            family = ats_family(url, session.snapshot())
+        builder = PlaybookBuilder(family)
+        builder.record_success(
+            field="email",
+            action="fill_text",
+            value="jordan@example.com",
+            selector='[id="email_typo"]',
+            selector_type="css",
+            verified=True,
+        )
+        store = PlaybookStore(root=tmp_path / "store")
+        store.save(builder.build())
+
+        session = sessions(expected_domain="127.0.0.1")
+        with caplog.at_level(logging.WARNING, logger="jobagent.replay.executor"):
+            result = _executor(session, store).run(url)
+        # condition 1: ambiguous entry selector — duplicate names, no id
+        assert session.page.locator('input[name="email"]').count() == 2
+        assert session.page.locator('input[name="email"][id]').count() == 0
+        # condition 2: no label / aria-label text for rung (b)(ii) to re-locate by
+        assert session.page.locator("label").count() == 0
+        assert session.page.locator("[aria-label]").count() == 0
+        # condition 3: the recorded strategy misses
+        assert session.page.locator('[id="email_typo"]').count() == 0
+        # honest failure naming what was tried — never healed, never skipped
+        assert len(result.failed) == 1
+        assert "email" in result.failed[0] and "email_typo" in result.failed[0]
+        assert not any("heal" in record.message for record in caplog.records)
+        assert session.page.locator('input[name="email"]').first.input_value() == ""
+    finally:
+        server.shutdown()
+
+
+def test_replay_label_text_relocate_heals_ambiguous_anchor(sessions, tmp_path: Path, caplog) -> None:
+    """Rung (b)(ii) exact arm: with an ambiguous anchor (duplicate names, no id) the
+    wrapping label's text re-locates the field — own-uniqueness only, and the matched
+    entry's element is the one filled (sibling untouched)."""
+    page = """<!doctype html><html><body><form>
+      <label>Work email <input name="email" type="text"></label>
+      <label>Backup email <input name="email" type="text"></label>
+      <button type="submit">Submit application</button>
+    </form></body></html>"""
+    server, url = _served(tmp_path, page)
+    try:
+        with BrowserSession(expected_domain="127.0.0.1") as session:
+            session.goto(url)
+            family = ats_family(url, session.snapshot())
+        builder = PlaybookBuilder(family)
+        builder.record_success(
+            field="Work email",
+            action="fill_text",
+            value="jordan@example.com",
+            selector='[name="email"]',
+            selector_type="name",
+            verified=True,
+        )
+        store = PlaybookStore(root=tmp_path / "store")
+        store.save(builder.build())
+
+        session = sessions(expected_domain="127.0.0.1")
+        with caplog.at_level(logging.WARNING, logger="jobagent.replay.executor"):
+            result = _executor(session, store).run(url)
+        inputs = session.page.locator('input[name="email"]')
+        assert inputs.first.input_value() == "jordan@example.com"  # matched entry filled
+        assert inputs.nth(1).input_value() == ""  # sibling untouched
+        assert any("heal" in record.message and "Work email" in record.message for record in caplog.records)
+        assert result.ok, (result.failed, result.unfilled)
+    finally:
+        server.shutdown()
 
 
 def test_replay_falls_through_to_unfilled_when_no_matcher(

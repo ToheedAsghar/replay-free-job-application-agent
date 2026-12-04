@@ -19,14 +19,31 @@ from jobagent.baseline.agent_a import build_field_index
 from jobagent.browser.dom import esc, kind_for, radio_label, read_field, resolve_radio_value
 from jobagent.browser.session import BrowserSession
 from jobagent.matcher.mapping import forbidden_options_for, map_value_to_option
+from jobagent.matcher.matcher import DEFAULT_THRESHOLD
+from jobagent.matcher.normalize import similarity
 from jobagent.recorder import PlaybookStore, ats_family
-from jobagent.recorder.builder import SelectorStrategy
+from jobagent.recorder.builder import SelectorStrategy, _xpath_literal
 from jobagent.replay.templates import FreeTextTemplates
 from jobagent.validation import ValidationError
 from jobagent.validation.retry import RunLimitExceeded
 from jobagent.validation.verify import verify_readback
 
 logger = logging.getLogger(__name__)
+
+# Rung (b)(ii) fuzzy candidates: every label text + control aria-label on the page
+# (the same sources snapshot labelFor reads), deduped, whitespace-collapsed.
+_COLLECT_LABELS_JS = """() => {
+  const out = [];
+  document.querySelectorAll('label').forEach((l) => {
+    const t = (l.innerText || '').replace(/\\s+/g, ' ').trim();
+    if (t) out.push(t);
+  });
+  document.querySelectorAll('input[aria-label], select[aria-label], textarea[aria-label]').forEach((el) => {
+    const t = (el.getAttribute('aria-label') || '').trim();
+    if (t) out.push(t);
+  });
+  return Array.from(new Set(out));
+}"""
 
 
 @dataclass(frozen=True)
@@ -209,6 +226,82 @@ class ReplayExecutor:
         return None, stale_seen
 
     @staticmethod
+    def _label_text_xpath(text: str) -> str:
+        """XPath union for a label/aria text: `@for` → control, implicit wrap, aria-label.
+
+        All three arms name the same text snapshot labelFor would record, so a
+        re-locate here stays consistent with how the index key was derived.
+        """
+        lit = _xpath_literal(text)
+        node = "*[self::input or self::select or self::textarea]"
+        return " | ".join(
+            [
+                f"//{node}[@id = //label[normalize-space()={lit}]/@for]",
+                f"//label[normalize-space()={lit}]/descendant::{node}",
+                f"//{node}[@aria-label={lit}]",
+            ]
+        )
+
+    @staticmethod
+    def _relocate_by_label(page: Any, field_label: str) -> str | None:
+        """Rung (b)(ii): label/aria re-locate — exact arms, then rapidfuzz ≥ 0.82.
+
+        Exact first (the step's own field text through the three arms), then page
+        labels/aria-labels scored with the V7-tuned threshold, best score first
+        (ties broken by text for determinism). A candidate must resolve to exactly
+        one element — ≥2 is rejected (own-uniqueness; see `_relocate`).
+        """
+        if not field_label:
+            return None
+        exact = ReplayExecutor._label_text_xpath(field_label)
+        try:
+            if page.locator(exact).count() == 1:
+                return exact
+        except Exception:  # noqa: BLE001 — a malformed arm falls through to fuzzy
+            pass
+        try:
+            texts = page.evaluate(_COLLECT_LABELS_JS)
+        except Exception:  # noqa: BLE001 — no labels collected → no candidates
+            return None
+        ranked = sorted(
+            ((similarity(field_label, text), text) for text in texts if text and text != field_label),
+            key=lambda pair: (-pair[0], pair[1]),
+        )
+        for score, text in ranked:
+            if score < DEFAULT_THRESHOLD:
+                break  # sorted best-first: nothing later can re-enter the range
+            candidate = ReplayExecutor._label_text_xpath(text)
+            try:
+                if page.locator(candidate).count() == 1:
+                    return candidate
+            except Exception:  # noqa: BLE001 — malformed candidate → try the next
+                continue
+        return None
+
+    @staticmethod
+    def _relocate(page: Any, anchor: str, field_label: str) -> str | None:
+        """Rung (b): deterministic re-locate, zero LLM calls.
+
+        (i) the entry's own fresh-snapshot selector when it resolves to exactly one
+        element — the entry wins (PR #19): a unique anchor short-circuits here, so
+        no later candidate can displace it. (ii) label/aria text from the playbook
+        step's field (`_relocate_by_label`). (ii) runs only when the anchor is
+        absent or ambiguous (`count() != 1`); there the same-element check cannot
+        compare, so it applies its own uniqueness rule: the candidate must resolve
+        to exactly one element, ≥2 is rejected — never silently against an
+        ambiguous anchor.
+        """
+        # (i) the entry's own fresh-snapshot selector
+        if anchor:
+            try:
+                if page.locator(anchor).count() == 1:
+                    return anchor
+            except Exception:  # noqa: BLE001 — a malformed anchor falls through to (ii)
+                pass
+        # (ii) label/aria text from the playbook step's field
+        return ReplayExecutor._relocate_by_label(page, field_label)
+
+    @staticmethod
     def _match_entry(step_field: str, index: dict[str, dict[str, Any]]) -> tuple[str, dict[str, Any]] | None:
         """Per-field routing: exact key match, then name/id tolerance.
 
@@ -258,19 +351,20 @@ class ReplayExecutor:
                 strategy, stale = self._resolve_strategies(self.session.page, step.strategies, anchor=anchor)
                 if strategy is not None:
                     selector = strategy.selector
-                elif stale and anchor and self.session.page.locator(anchor).count() == 1:
-                    # the ladder is mis-keyed; the fresh snapshot knows where THIS
-                    # field lives — deterministic re-locate, zero tokens
-                    logger.warning(
-                        "recorded selectors for %r target another element — using the entry's own selector %s",
-                        matched_key,
-                        anchor,
-                    )
-                    selector = anchor
                 else:
-                    selectors = ", ".join(s.selector for s in step.strategies) or "(none recorded)"
-                    failed.append(f"{matched_key}: no recorded selector matched [{selectors}]")
-                    continue
+                    # rung (b): deterministic re-locate — entry selector, then label/aria text
+                    selector = self._relocate(self.session.page, anchor, step.field)
+                    if selector is None:
+                        selectors = ", ".join(s.selector for s in step.strategies) or "(none recorded)"
+                        failed.append(f"{matched_key}: no recorded selector matched [{selectors}]")
+                        continue
+                    logger.warning(
+                        "heal: re-located %r via %s (%s%s)",
+                        matched_key,
+                        "entry selector" if selector == anchor else "label/aria re-locate",
+                        selector,
+                        "; recorded strategies were stale" if stale else "",
+                    )
             try:
                 self._execute_and_verify(matched_key, step.action, step.value, entry, selector)
             except Exception as exc:  # noqa: BLE001 — reported per field, the run continues
