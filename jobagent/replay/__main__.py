@@ -5,7 +5,9 @@ Usage: python -m jobagent.replay <url> [--store-root PATH] [--no-ask] [--role R]
 Runs the replay executor twice against the same playbook and prints:
 - each run's action log and result (filled / unfilled / failed)
 - LLM calls spent during replay (near-zero is the point: 0 without breaks; at
-  most ONE rung-(c) repair call plus `ask` for genuinely new questions)
+  most ONE rung-(c) repair call PER ATTEMPT plus `ask` for genuinely new
+  questions — a rejected first repair leaves the playbook unpatched, so the
+  second attempt may legitimately spend its own repair row)
 - REPLAY DETERMINISM: IDENTICAL | DIFFERENT
 
 Replay is fill-only — the hard Submit block keeps real domains untouched.
@@ -132,7 +134,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"  ok: {result.ok}")
 
     totals = meter.totals(run_id)
-    print(f"LLM calls during replay: {totals['calls']}")  # 0 clean; ≤1 repair + `ask` rows otherwise
+    # 0 clean; ≤1 repair PER ATTEMPT (two attempts share the run_id's meter) + `ask` rows otherwise
+    print(f"LLM calls during replay: {totals['calls']}")
     identical = results[0] == results[1]
     print(f"REPLAY DETERMINISM: {'IDENTICAL' if identical else 'DIFFERENT'}")
     return 0 if identical and all(r.ok for r in results) else 1

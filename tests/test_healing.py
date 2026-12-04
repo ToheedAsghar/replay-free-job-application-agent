@@ -557,6 +557,161 @@ def test_ask_runs_after_repair_and_never_reasks_repaired_field(sessions, tmp_pat
         server.shutdown()
 
 
+# ── ask gate: kind-compatibility alone is superset noise, never a candidate ──
+
+FAVORITE_PAGE = """<!doctype html><html><body><form>
+  <label for="given">Given name</label>
+  <input id="given" name="given_name" type="text" aria-required="true">
+  <label for="fav">What is your favorite color?</label>
+  <input id="fav" name="fav" type="text" aria-required="true">
+  <button type="submit">Submit application</button>
+</form></body></html>"""
+
+
+def _superset_playbook(family: str) -> PlaybookBuilder:
+    """Learned on the original page: the real field ('Full name') plus a superset
+    step ('Company') that exists in the playbook but not on this form."""
+    builder = PlaybookBuilder(family)
+    builder.record_success(
+        field="Full name",
+        action="fill_text",
+        value="Jordan Example",
+        selector='[id="full_name"]',
+        selector_type="css",
+        verified=True,
+    )
+    builder.record_success(
+        field="Company",
+        action="fill_text",
+        value="Google",
+        selector='[id="company"]',
+        selector_type="css",
+        verified=True,
+    )
+    return builder
+
+
+def test_ask_not_blocked_by_superset_playbook_step(sessions, tmp_path: Path) -> None:
+    """An off-form 'Company' step is no candidate for 'favorite color': the new
+    question reaches ask(), while the renamed learned field ('Full name' →
+    'Given name', similarity 0.615 ≥ threshold) stays gated and is never
+    re-asked as 'new'."""
+    server, url = _serve(tmp_path, FAVORITE_PAGE)
+    try:
+        session = sessions(expected_domain="127.0.0.1")
+        family = _family_of(session, url)
+        store = PlaybookStore(root=tmp_path / "store")
+        store.save(_superset_playbook(family).build())
+
+        def repair(payload: dict) -> list[dict]:
+            return []  # repair declines both steps — Company stays unmatched
+
+        ask_calls: list[str] = []
+
+        def ask_spy(question: str) -> str:
+            ask_calls.append(question)
+            return "Blue"
+
+        result = _executor(session, store, repair=repair, ask_matcher=ask_spy).run(url)
+
+        assert ask_calls == ["What is your favorite color?"]  # only the genuinely new question
+        assert session.page.input_value("#fav") == "Blue"
+        assert "Given name" in result.unfilled  # learned field gated, never re-asked as 'new'
+        assert session.page.input_value("#given") == ""
+    finally:
+        server.shutdown()
+
+
+def test_t2_rejects_superset_step_mapping(sessions, tmp_path: Path) -> None:
+    """T2 pairs on label drift, not bare kind: the superset 'Company' step is
+    never offered, so its mapping onto 'Given name' is rejected and 'Google' is
+    never written (V5: store untouched)."""
+    server, url = _serve(tmp_path, FAVORITE_PAGE)
+    try:
+        session = sessions(expected_domain="127.0.0.1")
+        family = _family_of(session, url)
+        store = PlaybookStore(root=tmp_path / "store")
+        store.save(_superset_playbook(family).build())
+        playbook_path = store.playbooks_dir / f"{family}.json"
+        pristine = playbook_path.read_bytes()
+
+        payloads: list[dict] = []
+
+        def repair(payload: dict) -> list[dict]:
+            payloads.append(payload)
+            # the failure scenario: the AI maps the noise step onto the drift target
+            return [{"step_field": "Company", "page_key": "Given name", "selector": "#given"}]
+
+        result = _executor(session, store, repair=repair).run(url)
+
+        assert len(payloads) == 1
+        # only the label-drift step is offered; 'Company' is superset noise
+        assert [step["field"] for step in payloads[0]["steps"]] == ["Full name"]
+        assert session.page.input_value("#given") == ""  # 'Google' never written
+        assert playbook_path.read_bytes() == pristine  # V5: rejected → store untouched
+        assert "Given name" in result.unfilled
+    finally:
+        server.shutdown()
+
+
+def test_t2_never_targets_t1_claimed_key(sessions, tmp_path: Path) -> None:
+    """A key T1 already claimed (matched this run, no unique locator) is never
+    offered as a T2 target: the superset step's mapping onto it is rejected."""
+    page = """<!doctype html><html><body><form>
+      <input name="full_name" type="text" aria-required="true">
+      <input name="full_name" type="text">
+      <button type="submit">Submit application</button>
+    </form></body></html>"""
+    server, url = _serve(tmp_path, page)
+    try:
+        session = sessions(expected_domain="127.0.0.1")
+        family = _family_of(session, url)
+        store = PlaybookStore(root=tmp_path / "store")
+        builder = PlaybookBuilder(family)
+        builder.record_success(
+            field="full_name",
+            action="fill_text",
+            value="Jordan Example",
+            selector='[id="full_name_typo"]',
+            selector_type="css",
+            verified=True,
+        )
+        builder.record_success(
+            field="Company",
+            action="fill_text",
+            value="Google",
+            selector='[id="company"]',
+            selector_type="css",
+            verified=True,
+        )
+        store.save(builder.build())
+        playbook_path = store.playbooks_dir / f"{family}.json"
+        pristine = playbook_path.read_bytes()
+        # T1 conditions: duplicate names (ambiguous anchor) + no label to re-locate by
+        assert session.page.locator('[name="full_name"]').count() == 2
+
+        payloads: list[dict] = []
+
+        def repair(payload: dict) -> list[dict]:
+            payloads.append(payload)
+            # a unique selector would pass the locator check — the gate must be
+            # the T1 claim itself, not locator luck
+            return [
+                {"step_field": "Company", "page_key": "full_name", "selector": 'input[name="full_name"]:first-of-type'}
+            ]
+
+        result = _executor(session, store, repair=repair).run(url)
+
+        assert len(payloads) == 1
+        assert [step["field"] for step in payloads[0]["steps"]] == ["full_name"]  # T1 only, no Company
+        assert "full_name" not in payloads[0]["fields"]  # T1-claimed keys are not offered
+        assert session.page.locator('[name="full_name"]').first.input_value() == ""  # 'Google' never written
+        assert playbook_path.read_bytes() == pristine  # V5: rejected → store untouched
+        assert "full_name" in result.unfilled
+    finally:
+        server.shutdown()
+
+
 # ── spec boundary: radio groups pass on count() >= 1, never on the scalar rule ──
 
 
@@ -605,6 +760,56 @@ def test_repair_radio_group_passes_group_level_locator_check(sessions, tmp_path:
         server.shutdown()
 
 
+def test_repair_radio_executes_the_validated_selector(sessions, tmp_path: Path) -> None:
+    """The locator the locator-check validates is the one radio repair exercises:
+    the AI-supplied group is checked (V2 read-back verifies that same group),
+    never the fresh-snapshot entry's different group."""
+    page = """<!doctype html><html><body><form>
+      <fieldset>
+        <legend>Move?</legend>
+        <label><input type="radio" name="relocate" value="1" required> Yes</label>
+        <label><input type="radio" name="relocate" value="0"> No</label>
+      </fieldset>
+      <fieldset>
+        <legend>Other move?</legend>
+        <label><input type="radio" name="other" value="1"> Yes</label>
+        <label><input type="radio" name="other" value="0"> No</label>
+      </fieldset>
+      <button type="submit">Submit application</button>
+    </form></body></html>"""
+    server, url = _serve(tmp_path, page)
+    try:
+        session = sessions(expected_domain="127.0.0.1")
+        family = _family_of(session, url)
+        builder = PlaybookBuilder(family)
+        builder.record_success(
+            field="Relocate?",
+            action="check",
+            value="Yes",
+            selector='[name="relocate"]',
+            selector_type="name",
+            verified=True,
+        )
+        store = PlaybookStore(root=tmp_path / "store")
+        store.save(builder.build())
+
+        def repair(payload: dict) -> list[dict]:
+            # both groups resolve (count >= 1) — the AI names the second group
+            return [{"step_field": "Relocate?", "page_key": "Move?", "selector": '[name="other"]'}]
+
+        result = _executor(session, store, repair=repair).run(url)
+
+        assert session.page.locator('[name="other"][value="1"]').is_checked()  # the validated group
+        assert not session.page.locator('[name="relocate"][value="1"]').is_checked()  # entry group untouched
+        assert result.ok, (result.failed, result.unfilled)
+        healed = store.load(family)
+        step = healed.step_for("Move?")
+        assert step is not None
+        assert any(strategy.selector == '[name="other"]' for strategy in step.strategies)  # exercised locator persisted
+    finally:
+        server.shutdown()
+
+
 # ── V8 boundary: the repair call runs under RunGuard like any AI call ──
 
 
@@ -645,6 +850,196 @@ def test_run_guard_budget_stops_before_repair_call(sessions, tmp_path: Path) -> 
             _executor(session, store, repair=repair, guard=guard).run(url)
         assert excinfo.value.check == "token cap"
         assert repair_calls == []  # budget checked BEFORE the call — never spent
+    finally:
+        server.shutdown()
+
+
+def _over_budget_guard(run_id: str, meter: Meter, *, max_actions: int = 100) -> RunGuard:
+    meter.record(
+        run_id=run_id,
+        purpose="warmup",
+        model="gpt-4o",
+        prompt_tokens=500,
+        completion_tokens=0,
+        latency_ms=1.0,
+    )
+    return RunGuard(
+        run_id=run_id,
+        meter=meter,
+        limits=RunLimits(
+            max_tokens_per_run=100,
+            max_usd_per_run=1.0,
+            max_actions_per_page=max_actions,
+            expected_domain="127.0.0.1",
+        ),
+    )
+
+
+def test_run_guard_budget_stops_before_ask_call(sessions, tmp_path: Path) -> None:
+    """V8: the ask path is a metered LLM entry point — the token/$ caps are
+    checked immediately before it, so an over-budget run never spends the call."""
+    server, url = _serve(tmp_path, HARD_PAGE)
+    try:
+        session = sessions(expected_domain="127.0.0.1")
+        family = _family_of(session, url)
+        store = PlaybookStore(root=tmp_path / "store")
+        # an off-form step: kind-compatible with 'Given name' but label-dissimilar,
+        # so it does not gate the field out of the ask pass
+        builder = PlaybookBuilder(family)
+        builder.record_success(
+            field="Company",
+            action="fill_text",
+            value="Google",
+            selector='[id="company"]',
+            selector_type="css",
+            verified=True,
+        )
+        store.save(builder.build())
+
+        meter = Meter(path=tmp_path / "tokens.jsonl", pricing=TEST_PRICING)
+        guard = _over_budget_guard("guard-ask", meter)
+        ask_calls: list[str] = []
+
+        def ask_spy(question: str) -> str:
+            ask_calls.append(question)
+            return "Blue"
+
+        with pytest.raises(RunLimitExceeded) as excinfo:
+            _executor(session, store, ask_matcher=ask_spy, guard=guard).run(url)
+        assert excinfo.value.check == "token cap"
+        assert ask_calls == []  # budget checked BEFORE the call — never spent
+    finally:
+        server.shutdown()
+
+
+def test_run_guard_budget_stops_before_matcher_call(sessions, tmp_path: Path) -> None:
+    """V8: the deterministic pass's matcher entry point is budget-checked too."""
+    server, url = _serve(tmp_path, HARD_PAGE)
+    try:
+        session = sessions(expected_domain="127.0.0.1")
+        family = _family_of(session, url)
+        store = PlaybookStore(root=tmp_path / "store")
+        builder = PlaybookBuilder(family)
+        builder.record_success(
+            field="Company",
+            action="fill_text",
+            value="Google",
+            selector='[id="company"]',
+            selector_type="css",
+            verified=True,
+        )
+        store.save(builder.build())
+
+        meter = Meter(path=tmp_path / "tokens.jsonl", pricing=TEST_PRICING)
+        guard = _over_budget_guard("guard-matcher", meter)
+        matcher_calls: list[str] = []
+
+        def matcher_spy(key: str) -> str | None:
+            matcher_calls.append(key)
+            return None
+
+        with pytest.raises(RunLimitExceeded) as excinfo:
+            _executor(session, store, matcher=matcher_spy, guard=guard).run(url)
+        assert excinfo.value.check == "token cap"
+        assert matcher_calls == []  # budget checked BEFORE the call — never spent
+    finally:
+        server.shutdown()
+
+
+def test_run_guard_counts_every_fill_as_page_action(sessions, tmp_path: Path) -> None:
+    """V8: max-actions-per-page counts EVERY executed fill (playbook paths
+    included), not only repaired ones — the second fill stops the run."""
+    page = """<!doctype html><html><body><form>
+      <label for="full">Full name</label>
+      <input id="full" name="full_name" type="text" aria-required="true">
+      <label for="nick">Nickname</label>
+      <input id="nick" name="nick" type="text" aria-required="true">
+      <button type="submit">Submit application</button>
+    </form></body></html>"""
+    server, url = _serve(tmp_path, page)
+    try:
+        session = sessions(expected_domain="127.0.0.1")
+        family = _family_of(session, url)
+        store = PlaybookStore(root=tmp_path / "store")
+        builder = PlaybookBuilder(family)
+        builder.record_success(
+            field="Full name",
+            action="fill_text",
+            value="Jordan Example",
+            selector='[id="full"]',
+            selector_type="css",
+            verified=True,
+        )
+        builder.record_success(
+            field="Nickname",
+            action="fill_text",
+            value="Jo",
+            selector='[id="nick"]',
+            selector_type="css",
+            verified=True,
+        )
+        store.save(builder.build())
+
+        meter = Meter(path=tmp_path / "tokens.jsonl", pricing=TEST_PRICING)
+        guard = _over_budget_guard("guard-actions", meter, max_actions=1)
+
+        with pytest.raises(RunLimitExceeded) as excinfo:
+            _executor(session, store, guard=guard).run(url)
+        assert excinfo.value.check == "max actions per page"
+        # the first fill ran (count 1 ≤ 1), the second was stopped before executing
+        assert session.page.input_value("#full") == "Jordan Example"
+        assert session.page.input_value("#nick") == ""
+    finally:
+        server.shutdown()
+
+
+def test_failed_playbook_field_is_not_a_repair_target(sessions, tmp_path: Path) -> None:
+    """A playbook step whose execution failed V2 marks the key failed: it is no
+    longer a T2 target, so an unmatched superset step cannot overwrite it."""
+    page = """<!doctype html><html><body><form>
+      <label for="email">Email</label>
+      <input id="email" name="email" type="text" aria-required="true" oninput="this.value=''">
+      <button type="submit">Submit application</button>
+    </form></body></html>"""
+    server, url = _serve(tmp_path, page)
+    try:
+        session = sessions(expected_domain="127.0.0.1")
+        family = _family_of(session, url)
+        store = PlaybookStore(root=tmp_path / "store")
+        builder = PlaybookBuilder(family)
+        builder.record_success(
+            field="Email",
+            action="fill_text",
+            value="jordan@example.com",
+            selector='[id="email"]',
+            selector_type="css",
+            verified=True,
+        )
+        builder.record_success(
+            field="Company",
+            action="fill_text",
+            value="Google",
+            selector='[id="company"]',
+            selector_type="css",
+            verified=True,
+        )
+        store.save(builder.build())
+        playbook_path = store.playbooks_dir / f"{family}.json"
+        pristine = playbook_path.read_bytes()
+
+        repair_calls: list[dict] = []
+
+        def repair(payload: dict) -> list[dict]:
+            repair_calls.append(payload)
+            return [{"step_field": "Company", "page_key": "Email", "selector": "#email"}]
+
+        result = _executor(session, store, repair=repair).run(url)
+
+        # the V2-failed key leaves no eligible T2 target → rung (c) never triggers
+        assert repair_calls == []
+        assert any("Email" in entry for entry in result.failed)  # honest per-field report
+        assert playbook_path.read_bytes() == pristine
+        assert session.page.input_value("#email") == ""
     finally:
         server.shutdown()
 

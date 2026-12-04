@@ -11,7 +11,8 @@ call (caller-injected, metered elsewhere) may map and re-key broken steps —
 validated (V1-analog locator check, V6, sibling guard) and patched only after
 V2 passes (V5). The executor constructs no API client of its own, so meter rows
 can only come from the callables a caller injects; without them a run is
-zero-token by construction.
+zero-token by construction. When a RunGuard is injected, every AI entry point
+is budget-checked and every executed fill is counted (V8) — not just repairs.
 """
 
 from __future__ import annotations
@@ -49,6 +50,13 @@ _ACTION_KINDS: dict[str, frozenset[str]] = {
     "uncheck": frozenset({"checkbox"}),
     "upload_file": frozenset({"file"}),
 }
+
+# Label-drift pairing threshold between a playbook step's field and a page key.
+# Looser than DEFAULT_THRESHOLD (0.82 — re-locating a field by its OWN label text
+# must be near-exact): a learned step's key may have drifted substantially
+# ("Full name" → "Given name" scores 0.615), while superset noise stays clear
+# of it ("Company" → "What is your favorite color?" scores 0.235).
+_PAIR_THRESHOLD = 0.5
 
 
 def _compatible(action: str, kind: str) -> bool:
@@ -101,9 +109,10 @@ class ReplayExecutor:
     from the callables a caller injects (`matcher`, `ask_matcher`, `repair`), so a
     run without them is zero-token by construction. Ordering matters (rung c):
     deterministic paths first (rungs a+b, templates, matcher with ask disabled),
-    then ONE repair call, and only fields still unfilled with **no** compatible
-    playbook candidate reach `ask_matcher` — a renamed learned field is repaired
-    and re-keyed, never re-asked as new.
+    then ONE repair call, and only fields still unfilled with **no** label-similar
+    playbook candidate (≥ `_PAIR_THRESHOLD` — bare kind compatibility is superset
+    noise) reach `ask_matcher` — a renamed learned field is repaired and re-keyed,
+    never re-asked as new.
     """
 
     def __init__(
@@ -182,6 +191,8 @@ class ReplayExecutor:
             waited += 100
 
     def _execute_and_verify(self, field: str, action: str, value: str, entry: dict[str, Any], selector: str) -> None:
+        if self.guard is not None:
+            self.guard.note_action()  # V8: EVERY executed fill counts, not only repaired ones
         page = self.session.page
         kind = entry["kind"]
         if action == "fill_text":
@@ -195,9 +206,11 @@ class ReplayExecutor:
             else:
                 page.select_option(selector, value=str(value))
         elif action == "check" and kind == "radio":
-            # group-level by nature: scope the FRESH snapshot entry by the resolved option
+            # group-level by nature: scope the LOCATOR THIS CALL EXERCISES (the
+            # fresh snapshot entry normally; a repair replacement's validated
+            # selector) by the resolved option — never a locator validation ignored
             resolved = resolve_radio_value(entry, str(value))
-            option_selector = f'{entry["selector"]}[value="{esc(resolved)}"]'
+            option_selector = f'{selector}[value="{esc(resolved)}"]'
             if page.locator(option_selector).count() != 1:
                 raise ValidationError("V2", f"{field}: radio option {resolved!r} is missing or ambiguous")
             page.check(option_selector, timeout=5_000)
@@ -405,6 +418,8 @@ class ReplayExecutor:
         selector = entry["selector"]
         try:
             self._execute_and_verify(key, action, str(mapped), entry, selector)
+        except RunLimitExceeded:
+            raise  # V8: a run limit stops the whole run, it is not a field failure
         except Exception as exc:  # noqa: BLE001
             logger.warning("replay failed for %r: %s", key, exc)
             failed.append(f"{key} (via {selector!r}): {exc}")
@@ -417,12 +432,19 @@ class ReplayExecutor:
     def _has_playbook_candidate(
         key: str, entry: dict[str, Any], matched_keys: set[str], unmatched_steps: list[Step]
     ) -> bool:
-        """A playbook step could fill this field: matched this run (T1) or an
-        unmatched step of compatible action kind (label drift, T2). Such a field
-        is a learned field, never a 'new question'."""
+        """A playbook step could fill this field: matched this run (T1), or an
+        unmatched step whose own field label has drifted onto THIS key —
+        kind-compatible AND similarity ≥ `_PAIR_THRESHOLD`. Bare kind
+        compatibility is superset noise (an off-form "Company" step must not
+        gate "Favorite color" out of the ask pass), and an exclusive 1×1 claim
+        is too weak to withhold the ask fallback — a lone dissimilar step never
+        gates. Such a field is a learned field, never a 'new question'."""
         if key in matched_keys:
             return True
-        return any(_compatible(step.action, entry["kind"]) for step in unmatched_steps)
+        return any(
+            _compatible(step.action, entry["kind"]) and similarity(step.field, key) >= _PAIR_THRESHOLD
+            for step in unmatched_steps
+        )
 
     def _repair_pass(
         self,
@@ -435,6 +457,7 @@ class ReplayExecutor:
         actions: list[ReplayAction],
         failed: list[str],
         failed_keys: set[str],
+        matched_keys: set[str],
         unmatched_steps: list[Step],
         locator_failed: list[tuple[str, Step, str]],
     ) -> None:
@@ -442,10 +465,12 @@ class ReplayExecutor:
 
         Triggers: T1 = matched step that survived (a)+(b) with no unique locator;
         T2 = a required/unaskable field left unfilled while an unmatched playbook
-        step of compatible action kind exists (label drift). Every replacement is
-        validated (V1-analog locator check, V6, kind compatibility) and executed;
-        only after the locator check AND V2 pass is the playbook patched and saved
-        (V5 — a rejected replacement never touches the store). Never retried.
+        step plausibly drives it — label similarity ≥ `_PAIR_THRESHOLD`, or an
+        unambiguous sole claim (kind compatibility alone is superset noise), and
+        never a key T1 already claimed this run. Every replacement is validated
+        (V1-analog locator check, V6, kind compatibility) and executed; only after
+        the locator check AND V2 pass is the playbook patched and saved (V5 — a
+        rejected replacement never touches the store). Never retried.
         """
         known: dict[str, str] = {}  # T1: step field → page key (mapping already known)
         steps_payload: list[dict[str, str]] = []
@@ -456,21 +481,39 @@ class ReplayExecutor:
             known[step.field] = matched_key
             steps_by_field[step.field] = step
             steps_payload.append({"field": step.field, "action": step.action, "failure": reason})
+        # Offered fields: still-unfilled page keys a replacement may target —
+        # never keys T1 already claimed this run (matched/locator-failed), never
+        # failed keys, never buttons or sensitive keys (V6: never even offered).
+        fields = [
+            key
+            for key in keys
+            if key in index
+            and key not in filled
+            and key not in failed_keys
+            and key not in matched_keys
+            and index[key]["kind"] != "button"
+            and _sensitive_key(key) is None
+        ]
+        # T2 targets narrow the offer to required/unaskable fields (label drift).
+        eligible = [key for key in fields if index[key].get("required") or index[key]["kind"] not in _ANSWERABLE_KINDS]
         for step in unmatched_steps:
             if step.field in steps_by_field:
                 continue
-            # T2 pairing: the step must be able to drive some still-unfilled
-            # required/unaskable field — otherwise it is just superset noise.
-            paired = any(
-                key not in filled
-                and key not in failed_keys
-                and key in index
-                and (index[key].get("required") or index[key]["kind"] not in _ANSWERABLE_KINDS)
-                and _compatible(step.action, index[key]["kind"])
-                for key in keys
-            )
-            if not paired:
+            # T2 pairing: the step must plausibly drive one still-unfilled
+            # required/unaskable field — label similarity (≥ _PAIR_THRESHOLD), or
+            # an unambiguous sole claim (this step × that field are each other's
+            # only candidate) the AI may still decline. Bare kind compatibility
+            # is superset noise: an off-form "Company" step must never pair with
+            # (or gate) "favorite color".
+            targets = [key for key in eligible if _compatible(step.action, index[key]["kind"])]
+            if not targets:
                 continue
+            if not any(similarity(step.field, key) >= _PAIR_THRESHOLD for key in targets):
+                sole = targets[0] if len(targets) == 1 else None
+                if sole is None or any(
+                    other is not step and _compatible(other.action, index[sole]["kind"]) for other in unmatched_steps
+                ):
+                    continue  # no label evidence and the claim is ambiguous — superset noise
             steps_by_field[step.field] = step
             steps_payload.append(
                 {
@@ -482,11 +525,6 @@ class ReplayExecutor:
         if not steps_payload:
             return
 
-        fields = [
-            key
-            for key in keys
-            if key in index and key not in filled and index[key]["kind"] != "button" and _sensitive_key(key) is None
-        ]
         payload = {
             "snapshot": _llm_visible_snapshot(snapshot),
             "steps": steps_payload,
@@ -503,12 +541,15 @@ class ReplayExecutor:
             replacements = []
         if not isinstance(replacements, list):
             replacements = []
+        # T1 first (stable sort keeps response order within each group): a known
+        # step→matched-key mapping is applied before any T2 mapping the AI
+        # listed earlier, so response order can never let T2 claim T1's key first.
+        replacements = [rep for rep in replacements if isinstance(rep, Mapping)]
+        replacements.sort(key=lambda rep: 0 if str(rep.get("step_field") or "") in known else 1)
 
         done: set[str] = set()
         patched = False
         for rep in replacements:
-            if not isinstance(rep, Mapping):
-                continue
             step_field = str(rep.get("step_field") or "")
             page_key = str(rep.get("page_key") or "")
             selector = str(rep.get("selector") or "")
@@ -547,8 +588,11 @@ class ReplayExecutor:
                 continue
             if not self._replacement_locates(page_key, entry, selector):
                 continue
-            if self.guard is not None:
-                self.guard.note_action()  # V8: repaired fills count as page actions
+            if entry["kind"] == "radio":
+                # the validated group is the locator this repair exercises —
+                # point the fresh-snapshot entry at it so V2 read-back (and the
+                # final re-read) verify the group that was actually checked
+                entry["selector"] = selector
             try:
                 self._execute_and_verify(page_key, step.action, step.value, entry, selector)
             except RunLimitExceeded:
@@ -682,9 +726,12 @@ class ReplayExecutor:
                     )
             try:
                 self._execute_and_verify(matched_key, step.action, step.value, entry, selector)
+            except RunLimitExceeded:
+                raise  # V8: a run limit stops the whole run, it is not a field failure
             except Exception as exc:  # noqa: BLE001 — reported per field, the run continues
                 logger.warning("replay failed for %r: %s", matched_key, exc)
                 failed.append(f"{matched_key} (via {selector!r}): {exc}")
+                failed_keys.add(matched_key)  # V2-failed: no longer a T2/ask target
                 continue
             filled.add(matched_key)  # the PAGE's key — see _match_entry
             actions.append(ReplayAction(matched_key, step.action, step.value, "playbook"))
@@ -705,6 +752,8 @@ class ReplayExecutor:
             answer = self.templates.answer_for(key, self.context) if kind == "text" else None
             source = "template"
             if answer is None and self.matcher is not None:
+                if self.guard is not None:
+                    self.guard.check_budget()  # V8: token/$ caps bound this call like any AI call
                 try:
                     answer = self.matcher(key)
                 except RunLimitExceeded:
@@ -725,7 +774,7 @@ class ReplayExecutor:
         # ── rung (c): ONE repair call, after the deterministic paths and before
         # ask(). Triggers: T1 = a matched step surviving (a)+(b) with no unique
         # locator; T2 = a required/unaskable field left unfilled while an unmatched
-        # playbook step of compatible action kind exists (label drift).
+        # playbook step plausibly drives it (label similarity / sole claim).
         if self.repair is not None:
             self._repair_pass(
                 snapshot=snapshot,
@@ -736,6 +785,7 @@ class ReplayExecutor:
                 actions=actions,
                 failed=failed,
                 failed_keys=failed_keys,
+                matched_keys=matched_keys,
                 unmatched_steps=unmatched_steps,
                 locator_failed=locator_failed,
             )
@@ -746,10 +796,11 @@ class ReplayExecutor:
             if matched_key not in filled and matched_key not in failed_keys:
                 failed.append(f"{matched_key}: {reason}")
 
-        # ── ask pass (last): only fields still unfilled with NO compatible
-        # playbook candidate. A renamed learned field is repaired and re-keyed by
-        # rung (c) — never re-asked as 'new' (that would spend new-question rows
-        # and bypass the playbook patch).
+        # ── ask pass (last): only fields still unfilled with NO label-similar
+        # playbook candidate (bare kind compatibility is superset noise). A
+        # renamed learned field is repaired and re-keyed by rung (c) — never
+        # re-asked as 'new' (that would spend new-question rows and bypass the
+        # playbook patch).
         if self.ask_matcher is not None:
             for key in pending_ask:
                 if key in filled or key in failed_keys or key not in index:
@@ -757,6 +808,8 @@ class ReplayExecutor:
                 entry = index[key]
                 if self._has_playbook_candidate(key, entry, matched_keys, unmatched_steps):
                     continue
+                if self.guard is not None:
+                    self.guard.check_budget()  # V8: token/$ caps bound this call like any AI call
                 try:
                     answer = self.ask_matcher(key)
                 except RunLimitExceeded:
