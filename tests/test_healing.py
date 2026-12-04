@@ -1,0 +1,715 @@
+"""Rung (c) healing tests — ONE metered repair call, V5-gated patch, V6 both sides.
+
+Rule citations: docs/plan.md Task 12 (self-healing ladder rungs b/c, ordering vs
+ask(), AC list), specs/validation.md V5 (storage-diff), V6 (sensitive questions
+never reach the LLM), V8 (run limits bound the repair call like any AI call).
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import threading
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from unittest.mock import MagicMock
+
+import pytest
+
+from jobagent.browser.session import BrowserSession
+from jobagent.config import load_profile
+from jobagent.healing import make_repair, repair_messages
+from jobagent.healing.repair import parse_replacements
+from jobagent.llm.meter import Meter
+from jobagent.recorder import PlaybookBuilder, PlaybookStore, ats_family
+from jobagent.replay import FreeTextTemplates, ReplayExecutor
+from jobagent.validation.retry import RunGuard, RunLimitExceeded, RunLimits
+
+TEST_PRICING = {"gpt-4o": {"input_per_1m": 2.5, "output_per_1m": 10.0}}
+
+# Soft break: ids+names renamed, label text intact (Task 13's soft derivation).
+SOFT_PAGE = """<!doctype html><html><body><form>
+  <label for="full_name_v2">Full name</label>
+  <input id="full_name_v2" name="full_name_v2" type="text" aria-required="true">
+  <button type="submit">Submit application</button>
+</form></body></html>"""
+
+# Hard break: ids+labels renamed — the learned key "Full name" no longer exists.
+HARD_PAGE = """<!doctype html><html><body><form>
+  <label for="given">Given name</label>
+  <input id="given" name="given_name" type="text" aria-required="true">
+  <label for="nick">Nickname</label>
+  <input id="nick" name="nick" type="text">
+  <button type="submit">Submit application</button>
+</form></body></html>"""
+
+
+@pytest.fixture
+def sessions():
+    started: list[BrowserSession] = []
+
+    def make(**kwargs) -> BrowserSession:
+        session = BrowserSession(**kwargs)
+        session.start()
+        started.append(session)
+        return session
+
+    yield make
+    for session in started:
+        session.close()
+
+
+def _serve(tmp_path: Path, html: str) -> tuple[ThreadingHTTPServer, str]:
+    (tmp_path / "index.html").write_text(html, encoding="utf-8")
+    handler = partial(SimpleHTTPRequestHandler, directory=str(tmp_path))
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server, f"http://127.0.0.1:{server.server_address[1]}/index.html"
+
+
+def _family_of(session: BrowserSession, url: str) -> str:
+    session.goto(url)
+    return ats_family(url, session.snapshot())
+
+
+def _templates() -> FreeTextTemplates:
+    return FreeTextTemplates(load_profile()["templates"])
+
+
+def _executor(session: BrowserSession, store: PlaybookStore, **kwargs) -> ReplayExecutor:
+    context = {"role": "Software Engineer", "company": "Acme"}
+    return ReplayExecutor(session=session, store=store, templates=_templates(), context=context, **kwargs)
+
+
+def _learned_full_name_playbook(family: str) -> PlaybookBuilder:
+    """The playbook a learn run recorded on the ORIGINAL page (old ids, old label)."""
+    builder = PlaybookBuilder(family)
+    builder.record_success(
+        field="Full name",
+        action="fill_text",
+        value="Jordan Example",
+        selector='[id="full_name"]',
+        selector_type="css",
+        verified=True,
+    )
+    return builder
+
+
+def _fake_sdk(reply: str) -> MagicMock:
+    sdk = MagicMock()
+    sdk.chat.completions.create.return_value = MagicMock(
+        usage=MagicMock(prompt_tokens=120, completion_tokens=40),
+        choices=[MagicMock(message=MagicMock(content=reply))],
+    )
+    return sdk
+
+
+def _rows(path: Path) -> list[dict]:
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+
+
+# ── unit: prompt (V6 both sides, no value payload), parsing, metering ──
+
+
+def test_repair_prompt_omits_values_and_sensitive_targets() -> None:
+    payload = {
+        "snapshot": {
+            "url": "http://127.0.0.1/apply",
+            "fields": [
+                {
+                    "label": "Full name",
+                    "name": "full_name",
+                    "id": "full_name",
+                    "tag": "input",
+                    "type": "text",
+                    "required": True,
+                },
+                {
+                    "label": "How did you hear about us?",
+                    "name": "hear",
+                    "id": "hear",
+                    "tag": "input",
+                    "type": "text",
+                    "required": True,
+                },
+                {
+                    "label": "Years of experience",
+                    "name": "yoe",
+                    "id": "yoe",
+                    "tag": "input",
+                    "role": "combobox",
+                    "type": "text",
+                    "required": True,
+                },
+            ],
+        },
+        "steps": [
+            {
+                "field": "Full name",
+                "action": "fill_text",
+                "failure": "no recorded selector matched [id=full_name]",
+                "value": "Jordan Example",
+            },
+            {
+                "field": "How did you hear about us?",
+                "action": "fill_text",
+                "failure": "label drift",
+                "value": "A friend",
+            },
+        ],
+        # build_field_index never offers custom-dropdown keys, so the executor's
+        # field list is dropdown-free by construction (edge-cases.md #1)
+        "fields": ["Full name", "How did you hear about us?"],
+    }
+    content = repair_messages(payload)[0]["content"]
+    # the non-sensitive step IS placed, with its failure reason
+    assert "Full name" in content
+    assert "no recorded selector matched" in content
+    # V6: the sensitive question never reaches the prompt — step, field, and snapshot
+    assert "How did you hear about us?" not in content
+    assert "A friend" not in content
+    # the custom dropdown is dropped from the snapshot the AI sees
+    assert "Years of experience" not in content
+    # no `value` payload anywhere: the AI maps locators, it never sees answers
+    assert '"value"' not in content
+    assert "Jordan Example" not in content
+
+
+def test_parse_replacements_tolerates_fences_and_drops_junk() -> None:
+    good = {"step_field": "Full name", "page_key": "Given name", "selector": "#given"}
+    assert parse_replacements(json.dumps([good])) == [good]
+    # fenced output tolerated — parsing is not an AI retry (V4 untouched)
+    assert parse_replacements(f"```json\n{json.dumps([good])}\n```") == [good]
+    # junk → [] — never a retry, never a crash
+    assert parse_replacements("I cannot help with that.") == []
+    assert parse_replacements(json.dumps({"step_field": "x"})) == []  # object, not array
+    # item-level drops: non-dicts, blank keys, and only the three mapping keys kept
+    raw = json.dumps(
+        [
+            good,
+            "nope",
+            {"step_field": "Full name", "page_key": "", "selector": "#x"},
+            {"step_field": " Email ", "page_key": " Email ", "selector": " #e ", "value": "LEAK"},
+        ]
+    )
+    assert parse_replacements(raw) == [
+        good,
+        {"step_field": "Email", "page_key": "Email", "selector": "#e"},
+    ]
+
+
+def test_make_repair_spends_exactly_one_metered_repair_call(tmp_path: Path) -> None:
+    reply = json.dumps([{"step_field": "Full name", "page_key": "Given name", "selector": "#given"}])
+    sdk = _fake_sdk(reply)
+    meter = Meter(path=tmp_path / "tokens.jsonl", pricing=TEST_PRICING)
+    repair = make_repair(run_id="unit-1", meter=meter, sdk=sdk)
+    payload = {
+        "snapshot": {
+            "fields": [
+                {
+                    "label": "Given name",
+                    "name": "given_name",
+                    "id": "given",
+                    "tag": "input",
+                    "type": "text",
+                    "required": True,
+                }
+            ]
+        },
+        "steps": [{"field": "Full name", "action": "fill_text", "failure": "label drift"}],
+        "fields": ["Given name"],
+    }
+    assert repair(payload) == [{"step_field": "Full name", "page_key": "Given name", "selector": "#given"}]
+    assert sdk.chat.completions.create.call_count == 1  # exactly one call per invocation
+    rows = _rows(tmp_path / "tokens.jsonl")
+    assert len(rows) == 1
+    assert rows[0]["purpose"] == "repair"
+    assert rows[0]["model"] == "gpt-4o"
+    assert rows[0]["error"] is None
+    # the metered prompt is the V6-filtered one
+    sent = sdk.chat.completions.create.call_args.kwargs["messages"]
+    assert "Given name" in sent[0]["content"]
+
+
+# ── AC: soft break heals via rung (b) with 0 meter rows, heal logged ──
+
+
+def test_soft_break_heals_via_rung_b_with_zero_meter_rows(sessions, tmp_path: Path, caplog) -> None:
+    server, url = _serve(tmp_path, SOFT_PAGE)
+    try:
+        session = sessions(expected_domain="127.0.0.1")
+        family = _family_of(session, url)
+        store = PlaybookStore(root=tmp_path / "store")
+        store.save(_learned_full_name_playbook(family).build())
+
+        meter = Meter(path=tmp_path / "tokens.jsonl", pricing=TEST_PRICING)
+        repair_calls: list[dict] = []
+        ask_calls: list[str] = []
+
+        def repair(payload: dict) -> list[dict]:
+            repair_calls.append(payload)
+            return []
+
+        def ask_spy(question: str) -> str:
+            ask_calls.append(question)
+            return "Blue"
+
+        with caplog.at_level(logging.WARNING, logger="jobagent.replay.executor"):
+            result = _executor(session, store, repair=repair, ask_matcher=ask_spy).run(url)
+
+        assert result.ok, (result.failed, result.unfilled)
+        assert session.page.input_value("#full_name_v2") == "Jordan Example"  # read-back truth
+        # heal logged (no silent skips), and rung (b) spent nothing
+        assert any("heal" in record.message and "Full name" in record.message for record in caplog.records)
+        assert repair_calls == []  # locatable via rung (b) → no trigger for rung (c)
+        assert ask_calls == []
+        totals = meter.totals("soft-break")
+        assert totals["calls"] == 0
+        assert not (tmp_path / "tokens.jsonl").exists()
+    finally:
+        server.shutdown()
+
+
+# ── AC: hard break → 1 repair row, 0 new-question rows, re-key, free re-runs ──
+
+
+def test_hard_break_one_repair_row_rekeys_playbook_and_reruns_free(sessions, tmp_path: Path) -> None:
+    server, url = _serve(tmp_path, HARD_PAGE)
+    try:
+        session = sessions(expected_domain="127.0.0.1")
+        family = _family_of(session, url)
+        store = PlaybookStore(root=tmp_path / "store")
+        store.save(_learned_full_name_playbook(family).build())
+        playbook_path = store.playbooks_dir / f"{family}.json"
+        before = playbook_path.read_bytes()
+        assert store.load(family).step_for("Full name") is not None
+
+        reply = json.dumps([{"step_field": "Full name", "page_key": "Given name", "selector": "#given"}])
+        sdk = _fake_sdk(reply)
+        meter = Meter(path=tmp_path / "tokens.jsonl", pricing=TEST_PRICING)
+        repair = make_repair(run_id="hard-1", meter=meter, sdk=sdk)
+        ask_calls: list[str] = []
+
+        def ask_spy(question: str) -> str:
+            ask_calls.append(question)
+            return "Blue"
+
+        result1 = _executor(session, store, repair=repair, ask_matcher=ask_spy).run(url)
+
+        # exactly 1 repair row, 0 new-question rows (rung (c) ran before ask())
+        assert sdk.chat.completions.create.call_count == 1
+        rows = _rows(tmp_path / "tokens.jsonl")
+        assert len(rows) == 1
+        assert rows[0]["purpose"] == "repair"
+        assert [row for row in rows if row["purpose"] == "new-question"] == []
+        assert ask_calls == []  # the renamed learned field is never re-asked as 'new'
+
+        # filled with the PLAYBOOK value, not any AI-authored content
+        assert session.page.input_value("#given") == "Jordan Example"
+        assert result1.ok, (result1.failed, result1.unfilled)
+
+        # V5 storage-diff: re-keyed step + recorded selector (successes >= 1)
+        after = playbook_path.read_bytes()
+        assert after != before
+        healed = store.load(family)
+        assert healed.step_for("Full name") is None
+        step = healed.step_for("Given name")
+        assert step is not None
+        assert step.value == "Jordan Example"
+        assert any(strategy.selector == "#given" and strategy.successes >= 1 for strategy in step.strategies)
+
+        # immediate re-run: 0 repair calls, same log — then two post-patch
+        # re-runs produce IDENTICAL action logs (determinism)
+        repair2_calls: list[dict] = []
+
+        def repair2(payload: dict) -> list[dict]:
+            repair2_calls.append(payload)
+            return []
+
+        result2 = _executor(session, store, repair=repair2, ask_matcher=ask_spy).run(url)
+        result3 = _executor(session, store, repair=repair2, ask_matcher=ask_spy).run(url)
+        assert repair2_calls == []  # 0 calls on both re-runs
+        assert ask_calls == []
+        assert result2 == result3  # IDENTICAL action logs
+        assert result2 == result1  # the healed run replays byte-for-byte
+        assert _rows(tmp_path / "tokens.jsonl") == rows  # no new meter rows either
+    finally:
+        server.shutdown()
+
+
+# ── AC: a replacement failing the locator check is rejected, store untouched ──
+
+
+def test_repair_locator_check_rejects_bad_selector_store_untouched(sessions, tmp_path: Path) -> None:
+    server, url = _serve(tmp_path, HARD_PAGE)
+    try:
+        session = sessions(expected_domain="127.0.0.1")
+        family = _family_of(session, url)
+        store = PlaybookStore(root=tmp_path / "store")
+        store.save(_learned_full_name_playbook(family).build())
+        playbook_path = store.playbooks_dir / f"{family}.json"
+        pristine = playbook_path.read_bytes()
+
+        # each case is a repair replacement the V1-analog locator check must refuse:
+        # empty, 0 matches, ≥2 matches (the page really has two inputs)
+        for selector in ("", "#nope", "input"):
+            if selector:
+                expected = {"#nope": 0, "input": 2}[selector]
+                assert session.page.locator(selector).count() == expected
+            repair_calls: list[dict] = []
+
+            def repair(payload: dict, selector: str = selector) -> list[dict]:
+                repair_calls.append(payload)
+                return [{"step_field": "Full name", "page_key": "Given name", "selector": selector}]
+
+            result = _executor(session, store, repair=repair).run(url)
+            assert len(repair_calls) == 1, f"exactly one repair call for {selector!r} — no generic retry"
+            assert playbook_path.read_bytes() == pristine, f"V5: store untouched for {selector!r}"
+            assert "Given name" in result.unfilled, f"field reported for {selector!r}"
+            assert result.failed == ()
+            assert session.page.input_value("#given") == "", f"never executed for {selector!r}"
+    finally:
+        server.shutdown()
+
+
+# ── AC: sibling guard (unique anchor) + ambiguous-anchor own-uniqueness ──
+
+
+def test_repair_sibling_guard_rejects_wrong_element(sessions, tmp_path: Path, caplog) -> None:
+    page = """<!doctype html><html><body><form>
+      <label for="given">Given name</label>
+      <input id="given" name="given_name" type="text" aria-required="true">
+      <label for="nick">Nickname</label>
+      <input id="nick" name="nick" type="text">
+      <button type="submit">Submit application</button>
+    </form></body></html>"""
+    server, url = _serve(tmp_path, page)
+    try:
+        session = sessions(expected_domain="127.0.0.1")
+        family = _family_of(session, url)
+        store = PlaybookStore(root=tmp_path / "store")
+        store.save(_learned_full_name_playbook(family).build())
+        playbook_path = store.playbooks_dir / f"{family}.json"
+        pristine = playbook_path.read_bytes()
+
+        # the locator resolves to exactly one element — but NOT the matched entry's
+        # element (unique anchor [id="given"]) → PR #19 invariant refuses it
+        def repair(payload: dict) -> list[dict]:
+            return [{"step_field": "Full name", "page_key": "Given name", "selector": "#nick"}]
+
+        with caplog.at_level(logging.WARNING, logger="jobagent.replay.executor"):
+            result = _executor(session, store, repair=repair).run(url)
+
+        assert any("another element" in record.message for record in caplog.records)
+        assert session.page.input_value("#nick") == ""  # sibling never touched
+        assert session.page.input_value("#given") == ""  # target never touched either
+        assert "Given name" in result.unfilled
+        assert playbook_path.read_bytes() == pristine  # V5: rejected → store untouched
+    finally:
+        server.shutdown()
+
+
+def test_repair_ambiguous_anchor_applies_own_uniqueness_only(sessions, tmp_path: Path) -> None:
+    page = """<!doctype html><html><body><form>
+      <input name="email" type="text" aria-required="true">
+      <input name="email" type="text">
+      <button type="submit">Submit application</button>
+    </form></body></html>"""
+    server, url = _serve(tmp_path, page)
+    try:
+        session = sessions(expected_domain="127.0.0.1")
+        family = _family_of(session, url)
+        store = PlaybookStore(root=tmp_path / "store")
+        builder = PlaybookBuilder(family)
+        builder.record_success(
+            field="email",
+            action="fill_text",
+            value="jordan@example.com",
+            selector='[id="email_typo"]',
+            selector_type="css",
+            verified=True,
+        )
+        store.save(builder.build())
+
+        # T1: matched step whose strategies AND rung (b) both miss — the entry
+        # selector is ambiguous (duplicate names), no labels to re-locate by
+        def repair(payload: dict) -> list[dict]:
+            return [{"step_field": "email", "page_key": "email", "selector": 'input[name="email"]:first-of-type'}]
+
+        result1 = _executor(session, store, repair=repair).run(url)
+        # ambiguous anchor → own-uniqueness only (exactly one element), accepted
+        inputs = session.page.locator('input[name="email"]')
+        assert inputs.first.input_value() == "jordan@example.com"
+        assert inputs.nth(1).input_value() == ""  # sibling untouched
+        assert result1.ok, (result1.failed, result1.unfilled)
+
+        # V5: the accepted locator is recorded for the next run
+        healed = store.load(family)
+        step = healed.step_for("email")
+        assert step is not None
+        assert any(
+            strategy.selector == 'input[name="email"]:first-of-type' and strategy.successes >= 1
+            for strategy in step.strategies
+        )
+
+        # re-run: the recorded strategy resolves → 0 repair calls, identical log
+        repair2_calls: list[dict] = []
+
+        def repair2(payload: dict) -> list[dict]:
+            repair2_calls.append(payload)
+            return []
+
+        result2 = _executor(session, store, repair=repair2).run(url)
+        assert repair2_calls == []
+        assert result2 == result1
+    finally:
+        server.shutdown()
+
+
+# ── AC: V6 — sensitive target rejected before execution, never persisted ──
+
+
+def test_v6_repair_rejects_sensitive_target_and_filters_prompt(sessions, tmp_path: Path, caplog) -> None:
+    page = """<!doctype html><html><body><form>
+      <label for="given">Given name</label>
+      <input id="given" name="given_name" type="text" aria-required="true">
+      <label for="hear">How did you hear about us?</label>
+      <input id="hear" name="hear" type="text">
+      <button type="submit">Submit application</button>
+    </form></body></html>"""
+    server, url = _serve(tmp_path, page)
+    try:
+        session = sessions(expected_domain="127.0.0.1")
+        family = _family_of(session, url)
+        store = PlaybookStore(root=tmp_path / "store")
+        store.save(_learned_full_name_playbook(family).build())
+        playbook_path = store.playbooks_dir / f"{family}.json"
+        pristine = playbook_path.read_bytes()
+
+        payloads: list[dict] = []
+
+        # a hostile/mistaken replacement naming the sensitive field: rejected
+        # before use, exactly as if it failed V1
+        def repair(payload: dict) -> list[dict]:
+            payloads.append(payload)
+            return [{"step_field": "Full name", "page_key": "How did you hear about us?", "selector": "#hear"}]
+
+        with caplog.at_level(logging.WARNING, logger="jobagent.replay.executor"):
+            result = _executor(session, store, repair=repair).run(url)
+
+        assert any("V6" in record.message for record in caplog.records)
+        assert session.page.input_value("#hear") == ""  # never executed
+        assert session.page.input_value("#given") == ""  # the replacement named the wrong target
+        assert "Given name" in result.unfilled  # field reported
+        assert playbook_path.read_bytes() == pristine  # never persisted (V5 storage-diff)
+
+        # prompt side: the payload the AI would see carries neither the sensitive
+        # field (step, snapshot, or offered keys) nor any `value`
+        payload = payloads[0]
+        assert "How did you hear about us?" not in payload["fields"]
+        assert all(field.get("label") != "How did you hear about us?" for field in payload["snapshot"]["fields"])
+        assert all("value" not in step for step in payload["steps"])
+        content = repair_messages(payload)[0]["content"]
+        assert "How did you hear about us?" not in content
+        assert "Jordan Example" not in content
+    finally:
+        server.shutdown()
+
+
+# ── ordering rule: repair first, ask only for fields with no candidate ──
+
+
+def test_ask_runs_after_repair_and_never_reasks_repaired_field(sessions, tmp_path: Path) -> None:
+    page = """<!doctype html><html><body><form>
+      <label for="given">Given name</label>
+      <input id="given" name="given_name" type="text" aria-required="true">
+      <label for="fav">What is your favorite color?</label>
+      <input id="fav" name="fav" type="text" aria-required="true">
+      <button type="submit">Submit application</button>
+    </form></body></html>"""
+    server, url = _serve(tmp_path, page)
+    try:
+        session = sessions(expected_domain="127.0.0.1")
+        family = _family_of(session, url)
+        store = PlaybookStore(root=tmp_path / "store")
+        store.save(_learned_full_name_playbook(family).build())
+
+        events: list[str] = []
+
+        def repair(payload: dict) -> list[dict]:
+            events.append("repair")
+            return [{"step_field": "Full name", "page_key": "Given name", "selector": "#given"}]
+
+        def ask_spy(question: str) -> str:
+            events.append("ask")
+            assert question == "What is your favorite color?"  # never the renamed learned field
+            return "Blue"
+
+        result = _executor(session, store, repair=repair, ask_matcher=ask_spy).run(url)
+
+        # ordering rule: the ONE repair call happens BEFORE ask()
+        assert events == ["repair", "ask"]
+        assert session.page.input_value("#given") == "Jordan Example"  # repaired from the playbook…
+        assert session.page.input_value("#fav") == "Blue"  # …and only a genuinely new question is asked
+        assert result.ok, (result.failed, result.unfilled)
+    finally:
+        server.shutdown()
+
+
+# ── spec boundary: radio groups pass on count() >= 1, never on the scalar rule ──
+
+
+def test_repair_radio_group_passes_group_level_locator_check(sessions, tmp_path: Path) -> None:
+    page = """<!doctype html><html><body><form>
+      <fieldset>
+        <legend>Move?</legend>
+        <label><input type="radio" name="relocate" value="1" required> Yes</label>
+        <label><input type="radio" name="relocate" value="0"> No</label>
+      </fieldset>
+      <button type="submit">Submit application</button>
+    </form></body></html>"""
+    server, url = _serve(tmp_path, page)
+    try:
+        session = sessions(expected_domain="127.0.0.1")
+        family = _family_of(session, url)
+        builder = PlaybookBuilder(family)
+        builder.record_success(
+            field="Relocate?",
+            action="check",
+            value="Yes",  # portable label, not the raw DOM value
+            selector='[name="relocate"]',
+            selector_type="name",
+            verified=True,
+        )
+        store = PlaybookStore(root=tmp_path / "store")
+        store.save(builder.build())
+
+        # legend renamed → the learned key is gone (T2 label drift); the group
+        # selector matches 2 options — accepted on count() >= 1 for radios
+        repair_calls: list[dict] = []
+
+        def repair(payload: dict) -> list[dict]:
+            repair_calls.append(payload)
+            return [{"step_field": "Relocate?", "page_key": "Move?", "selector": '[name="relocate"]'}]
+
+        result = _executor(session, store, repair=repair).run(url)
+
+        assert len(repair_calls) == 1
+        assert session.page.locator('[name="relocate"][value="1"]').is_checked()  # V2 read-back
+        assert result.ok, (result.failed, result.unfilled)
+        healed = store.load(family)
+        assert healed.step_for("Relocate?") is None
+        assert healed.step_for("Move?") is not None  # re-keyed
+    finally:
+        server.shutdown()
+
+
+# ── V8 boundary: the repair call runs under RunGuard like any AI call ──
+
+
+def test_run_guard_budget_stops_before_repair_call(sessions, tmp_path: Path) -> None:
+    server, url = _serve(tmp_path, HARD_PAGE)
+    try:
+        session = sessions(expected_domain="127.0.0.1")
+        family = _family_of(session, url)
+        store = PlaybookStore(root=tmp_path / "store")
+        store.save(_learned_full_name_playbook(family).build())
+
+        meter = Meter(path=tmp_path / "tokens.jsonl", pricing=TEST_PRICING)
+        meter.record(
+            run_id="guard-1",
+            purpose="warmup",
+            model="gpt-4o",
+            prompt_tokens=500,
+            completion_tokens=0,
+            latency_ms=1.0,
+        )
+        guard = RunGuard(
+            run_id="guard-1",
+            meter=meter,
+            limits=RunLimits(
+                max_tokens_per_run=100,
+                max_usd_per_run=1.0,
+                max_actions_per_page=100,
+                expected_domain="127.0.0.1",
+            ),
+        )
+        repair_calls: list[dict] = []
+
+        def repair(payload: dict) -> list[dict]:
+            repair_calls.append(payload)
+            return []
+
+        with pytest.raises(RunLimitExceeded) as excinfo:
+            _executor(session, store, repair=repair, guard=guard).run(url)
+        assert excinfo.value.check == "token cap"
+        assert repair_calls == []  # budget checked BEFORE the call — never spent
+    finally:
+        server.shutdown()
+
+
+# ── runner wiring: split resolvers (ask disabled first), repair + meter ──
+
+
+def test_replay_runner_heals_hard_break_with_single_repair_row(tmp_path: Path, capsys, monkeypatch) -> None:
+    server, url = _serve(tmp_path, HARD_PAGE)
+    try:
+        store_root = tmp_path / "store"
+        # the playbook as learned on the original page, pinned to this family
+        # (what Task 14's --family flag does; here we just save under it)
+        session = BrowserSession(expected_domain="127.0.0.1")
+        session.start()
+        try:
+            family = _family_of(session, url)
+        finally:
+            session.close()
+        store = PlaybookStore(root=store_root)
+        store.save(_learned_full_name_playbook(family).build())
+
+        reply = json.dumps([{"step_field": "Full name", "page_key": "Given name", "selector": "#given"}])
+        sdk = _fake_sdk(reply)
+        ask_calls: list[str] = []
+
+        def fake_make_repair(*, run_id: str, meter: Meter, **_kwargs: object):
+            return make_repair(run_id=run_id, meter=meter, sdk=sdk)
+
+        def fake_make_ask(run_id: str, meter: Meter, profile: dict):
+            def ask(question: str, feedback: str | None = None) -> str:
+                ask_calls.append(question)
+                return json.dumps({"action": "fill_text", "field": question, "value": "SPY"})
+
+            return ask
+
+        monkeypatch.setattr("jobagent.replay.__main__.make_repair", fake_make_repair)
+        monkeypatch.setattr("jobagent.replay.__main__._make_ask", fake_make_ask)
+        monkeypatch.setattr(
+            "jobagent.replay.__main__.Meter",
+            lambda: Meter(path=tmp_path / "tokens.jsonl", pricing=TEST_PRICING),
+        )
+
+        from jobagent.replay.__main__ import main as replay_main
+
+        code = replay_main([url, "--store-root", str(store_root), "--role", "Engineer", "--company", "Acme"])
+        assert code == 0
+        out = capsys.readouterr().out
+
+        # exactly 1 repair row, 0 new-question rows — and the run stayed deterministic
+        assert "LLM calls during replay: 1" in out
+        assert "REPLAY DETERMINISM: IDENTICAL" in out
+        assert f"ats_family: {family}" in out
+        assert "Given name: fill_text='Jordan Example' [playbook]" in out
+        rows = _rows(tmp_path / "tokens.jsonl")
+        assert len(rows) == 1
+        assert rows[0]["purpose"] == "repair"
+        assert [row for row in rows if row["purpose"] == "new-question"] == []
+        assert ask_calls == []  # the renamed learned field was never re-asked
+        assert sdk.chat.completions.create.call_count == 1
+
+        # V5: the runner persisted the re-key for the next run
+        healed = PlaybookStore(root=store_root).load(family)
+        assert healed is not None
+        assert healed.step_for("Given name") is not None
+        assert healed.step_for("Full name") is None
+    finally:
+        server.shutdown()

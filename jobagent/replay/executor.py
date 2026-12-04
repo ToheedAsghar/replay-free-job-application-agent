@@ -5,7 +5,13 @@ the playbook; common free-text from code templates (0 tokens); custom questions
 fall through to a caller-provided matcher (Task 10) or are reported unfilled.
 Every executed action is V2 read-back verified (specs/validation.md V2); a
 failed step is reported with its field and selectors — never skipped silently.
-Replay takes no LLMClient, so it cannot produce meter rows by construction.
+Rung (b): a missed/stale strategy heals deterministically (entry selector →
+label/aria arms → rapidfuzz ≥ 0.82), logged as a heal. Rung (c): ONE repair
+call (caller-injected, metered elsewhere) may map and re-key broken steps —
+validated (V1-analog locator check, V6, sibling guard) and patched only after
+V2 passes (V5). The executor constructs no API client of its own, so meter rows
+can only come from the callables a caller injects; without them a run is
+zero-token by construction.
 """
 
 from __future__ import annotations
@@ -15,20 +21,40 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from jobagent.baseline.agent_a import build_field_index
+from jobagent.baseline.agent_a import _field_is_sensitive, _llm_visible_snapshot, _sensitive_key, build_field_index
 from jobagent.browser.dom import esc, kind_for, radio_label, read_field, resolve_radio_value
 from jobagent.browser.session import BrowserSession
 from jobagent.matcher.mapping import forbidden_options_for, map_value_to_option
 from jobagent.matcher.matcher import DEFAULT_THRESHOLD
 from jobagent.matcher.normalize import similarity
-from jobagent.recorder import PlaybookStore, ats_family
+from jobagent.recorder import Playbook, PlaybookStore, Step, ats_family
 from jobagent.recorder.builder import SelectorStrategy, _xpath_literal
 from jobagent.replay.templates import FreeTextTemplates
 from jobagent.validation import ValidationError
-from jobagent.validation.retry import RunLimitExceeded
+from jobagent.validation.retry import RunGuard, RunLimitExceeded
 from jobagent.validation.verify import verify_readback
 
 logger = logging.getLogger(__name__)
+
+# Fields the fall-through may answer via template/matcher/ask. Anything else
+# (file, button, …) is unaskable — a repair candidate instead when a playbook
+# step of compatible action kind exists (label drift).
+_ANSWERABLE_KINDS = frozenset({"text", "select", "radio", "checkbox"})
+
+# Playbook action → index entry kinds it can drive (T2 pairing + response check).
+_ACTION_KINDS: dict[str, frozenset[str]] = {
+    "fill_text": frozenset({"text"}),
+    "select_option": frozenset({"select"}),
+    "check": frozenset({"radio", "checkbox"}),
+    "uncheck": frozenset({"checkbox"}),
+    "upload_file": frozenset({"file"}),
+}
+
+
+def _compatible(action: str, kind: str) -> bool:
+    """True when a playbook action can drive this field kind (label-drift pairing)."""
+    return kind in _ACTION_KINDS.get(action, frozenset())
+
 
 # Rung (b)(ii) fuzzy candidates: every label text + control aria-label on the page
 # (the same sources snapshot labelFor reads), deduped, whitespace-collapsed.
@@ -69,7 +95,16 @@ class ReplayResult:
 
 
 class ReplayExecutor:
-    """Replays a stored playbook against a live form; never calls an LLM."""
+    """Replays a stored playbook against a live form; LLM use is caller-injected.
+
+    The executor itself never constructs an LLM client — meter rows can only come
+    from the callables a caller injects (`matcher`, `ask_matcher`, `repair`), so a
+    run without them is zero-token by construction. Ordering matters (rung c):
+    deterministic paths first (rungs a+b, templates, matcher with ask disabled),
+    then ONE repair call, and only fields still unfilled with **no** compatible
+    playbook candidate reach `ask_matcher` — a renamed learned field is repaired
+    and re-keyed, never re-asked as new.
+    """
 
     def __init__(
         self,
@@ -79,12 +114,18 @@ class ReplayExecutor:
         templates: FreeTextTemplates,
         context: Mapping[str, str] | None = None,
         matcher: Callable[[str], str | None] | None = None,
+        ask_matcher: Callable[[str], str | None] | None = None,
+        repair: Callable[[dict[str, Any]], list[dict[str, str]]] | None = None,
+        guard: RunGuard | None = None,
     ) -> None:
         self.session = session
         self.store = store
         self.templates = templates
         self.context = dict(context or {})
         self.matcher = matcher
+        self.ask_matcher = ask_matcher
+        self.repair = repair
+        self.guard = guard
 
     # ── execution ─────────────────────────────────────────────────────────
 
@@ -316,6 +357,269 @@ class ReplayExecutor:
                 return key, entry
         return None
 
+    # ── fall-through + rung (c) helpers ────────────────────────────────────
+
+    def _apply_answer(
+        self,
+        key: str,
+        entry: dict[str, Any],
+        answer: str,
+        source: str,
+        filled: set[str],
+        actions: list[ReplayAction],
+        failed: list[str],
+    ) -> bool:
+        """Map an answered value onto this field's action (V7) and execute it (V2).
+
+        Returns True on success. Mapping/execution failures append to `failed`
+        (the field is reported, never skipped silently).
+        """
+        kind = entry["kind"]
+        action = "fill_text"
+        mapped: Any = answer
+        if kind == "select":
+            action = "select_option"
+            mapped = map_value_to_option(str(answer), entry.get("options", []), forbidden=forbidden_options_for(key))
+            if mapped is None:
+                failed.append(f"{key}: value {answer!r} maps to no option (V7 guards/threshold)")
+                return False
+        elif kind == "radio":
+            action = "check"
+            mapped = map_value_to_option(
+                str(answer),
+                [str(label) for label in entry.get("labels", [])],
+                forbidden=forbidden_options_for(key),
+            )
+            if mapped is None:
+                failed.append(f"{key}: value {answer!r} maps to no option (V7 guards/threshold)")
+                return False
+        elif kind == "checkbox":
+            normalized_answer = str(answer).strip().casefold()
+            if normalized_answer in {"yes", "true", "1", "checked", "y"}:
+                action = "check"
+            elif normalized_answer in {"no", "false", "0", "unchecked", "n"}:
+                action = "uncheck"
+            else:
+                failed.append(f"{key}: value {answer!r} is not a check/uncheck answer (V7 mapping)")
+                return False
+        selector = entry["selector"]
+        try:
+            self._execute_and_verify(key, action, str(mapped), entry, selector)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("replay failed for %r: %s", key, exc)
+            failed.append(f"{key} (via {selector!r}): {exc}")
+            return False
+        filled.add(key)
+        actions.append(ReplayAction(key, action, str(mapped), source))
+        return True
+
+    @staticmethod
+    def _has_playbook_candidate(
+        key: str, entry: dict[str, Any], matched_keys: set[str], unmatched_steps: list[Step]
+    ) -> bool:
+        """A playbook step could fill this field: matched this run (T1) or an
+        unmatched step of compatible action kind (label drift, T2). Such a field
+        is a learned field, never a 'new question'."""
+        if key in matched_keys:
+            return True
+        return any(_compatible(step.action, entry["kind"]) for step in unmatched_steps)
+
+    def _repair_pass(
+        self,
+        *,
+        snapshot: dict[str, Any],
+        playbook: Playbook,
+        keys: list[str],
+        index: dict[str, dict[str, Any]],
+        filled: set[str],
+        actions: list[ReplayAction],
+        failed: list[str],
+        failed_keys: set[str],
+        unmatched_steps: list[Step],
+        locator_failed: list[tuple[str, Step, str]],
+    ) -> None:
+        """Rung (c): ONE metered repair call per run, then validate + apply.
+
+        Triggers: T1 = matched step that survived (a)+(b) with no unique locator;
+        T2 = a required/unaskable field left unfilled while an unmatched playbook
+        step of compatible action kind exists (label drift). Every replacement is
+        validated (V1-analog locator check, V6, kind compatibility) and executed;
+        only after the locator check AND V2 pass is the playbook patched and saved
+        (V5 — a rejected replacement never touches the store). Never retried.
+        """
+        known: dict[str, str] = {}  # T1: step field → page key (mapping already known)
+        steps_payload: list[dict[str, str]] = []
+        steps_by_field: dict[str, Step] = {}
+        for matched_key, step, reason in locator_failed:
+            if matched_key in filled or matched_key in failed_keys:
+                continue
+            known[step.field] = matched_key
+            steps_by_field[step.field] = step
+            steps_payload.append({"field": step.field, "action": step.action, "failure": reason})
+        for step in unmatched_steps:
+            if step.field in steps_by_field:
+                continue
+            # T2 pairing: the step must be able to drive some still-unfilled
+            # required/unaskable field — otherwise it is just superset noise.
+            paired = any(
+                key not in filled
+                and key not in failed_keys
+                and key in index
+                and (index[key].get("required") or index[key]["kind"] not in _ANSWERABLE_KINDS)
+                and _compatible(step.action, index[key]["kind"])
+                for key in keys
+            )
+            if not paired:
+                continue
+            steps_by_field[step.field] = step
+            steps_payload.append(
+                {
+                    "field": step.field,
+                    "action": step.action,
+                    "failure": "label drift: no page field matches this step's field",
+                }
+            )
+        if not steps_payload:
+            return
+
+        fields = [
+            key
+            for key in keys
+            if key in index and key not in filled and index[key]["kind"] != "button" and _sensitive_key(key) is None
+        ]
+        payload = {
+            "snapshot": _llm_visible_snapshot(snapshot),
+            "steps": steps_payload,
+            "fields": fields,
+        }
+        if self.guard is not None:
+            self.guard.check_budget()  # V8: token/$ caps bound the call like any AI call
+        try:
+            replacements = self.repair(payload)
+        except RunLimitExceeded:
+            raise  # V8: a run limit stops the whole run
+        except Exception as exc:  # noqa: BLE001 — one failed call must not crash the run
+            logger.warning("repair call failed: %s", exc)
+            replacements = []
+        if not isinstance(replacements, list):
+            replacements = []
+
+        done: set[str] = set()
+        patched = False
+        for rep in replacements:
+            if not isinstance(rep, Mapping):
+                continue
+            step_field = str(rep.get("step_field") or "")
+            page_key = str(rep.get("page_key") or "")
+            selector = str(rep.get("selector") or "")
+            if step_field in done:
+                continue  # one replacement per step — no generic retry (V4 untouched)
+            done.add(step_field)
+            step = steps_by_field.get(step_field)
+            if step is None:
+                logger.warning("repair rejected: %r is not a failed step", step_field)
+                continue
+            if step_field in known:
+                page_key = known[step_field]  # T1: the mapping is known, never the AI's
+            entry = index.get(page_key)
+            # V6: a replacement naming a sensitive field is rejected before use,
+            # exactly as if it failed V1 — never executed, never persisted. Checked
+            # first so a sensitive target is always refused AS V6, never as some
+            # incidental gate below.
+            if (
+                _sensitive_key(step_field)
+                or _sensitive_key(page_key)
+                or (entry is not None and _field_is_sensitive(entry))
+            ):
+                logger.warning("repair rejected (V6): %r → %r names a sensitive field", step_field, page_key)
+                continue
+            if step_field not in known and page_key not in fields:
+                logger.warning("repair rejected: page key %r was not offered", page_key)
+                continue
+            if entry is None:
+                logger.warning("repair rejected: %r is not a page field", page_key)
+                continue
+            if page_key in filled:
+                logger.warning("repair rejected: %r is already filled", page_key)
+                continue
+            if not _compatible(step.action, entry["kind"]):
+                logger.warning("repair rejected: %s cannot drive %s field %r", step.action, entry["kind"], page_key)
+                continue
+            if not self._replacement_locates(page_key, entry, selector):
+                continue
+            if self.guard is not None:
+                self.guard.note_action()  # V8: repaired fills count as page actions
+            try:
+                self._execute_and_verify(page_key, step.action, step.value, entry, selector)
+            except RunLimitExceeded:
+                raise
+            except Exception as exc:  # noqa: BLE001 — reported per field, the run continues
+                logger.warning("repair execution failed for %r: %s", page_key, exc)
+                failed.append(f"{page_key} (via {selector!r}): {exc}")
+                failed_keys.add(page_key)
+                continue
+            filled.add(page_key)
+            actions.append(ReplayAction(page_key, step.action, step.value, "playbook"))
+            # placed — the step is no longer an unmatched candidate, so it can no
+            # longer gate a genuinely new question out of the ask pass
+            unmatched_steps[:] = [candidate for candidate in unmatched_steps if candidate is not step]
+            # V5: patch only after the locator check AND V2 passed
+            if step.field != page_key:
+                step.field = page_key  # re-key (label drift)
+            for strategy in step.strategies:
+                if strategy.selector == selector:
+                    strategy.successes += 1
+                    break
+            else:
+                step.strategies.append(
+                    SelectorStrategy(
+                        type="xpath" if selector.startswith(("//", "xpath=")) else "css",
+                        selector=selector,
+                        successes=1,
+                    )
+                )
+            patched = True
+        if patched:
+            self.store.save(playbook)
+
+    def _replacement_locates(self, page_key: str, entry: dict[str, Any], selector: str) -> bool:
+        """V1-analog locator check (+ sibling guard) for one repair replacement.
+
+        Non-radio target: the selector must resolve to exactly one element; a
+        radio group is a group-level `[name=…]` legitimately matching N options
+        (the execute path scopes the option separately), so it passes on
+        count() >= 1 — never on the scalar rule. With a unique anchor the
+        selector must land on the matched entry's element (PR #19); with an
+        ambiguous anchor only the own-uniqueness rule applies.
+        """
+        if not selector.strip():
+            logger.warning("repair rejected for %r: empty selector", page_key)
+            return False
+        try:
+            count = self.session.page.locator(selector).count()
+        except Exception:  # noqa: BLE001 — a malformed selector is a rejected locator
+            logger.warning("repair rejected for %r: selector %r does not parse", page_key, selector)
+            return False
+        is_radio = entry["kind"] == "radio"
+        if (count < 1) if is_radio else (count != 1):
+            logger.warning("repair rejected for %r: selector %r resolves to %d element(s)", page_key, selector, count)
+            return False
+        anchor = str(entry.get("selector") or "")
+        if anchor and not is_radio:
+            try:
+                anchor_unique = self.session.page.locator(anchor).count() == 1
+            except Exception:  # noqa: BLE001
+                anchor_unique = False
+            if anchor_unique and not self._same_element(self.session.page, selector, anchor):
+                logger.warning(
+                    "repair rejected for %r: %r targets another element than the matched entry (%s)",
+                    page_key,
+                    selector,
+                    anchor,
+                )
+                return False
+        return True
+
     # ── the run ───────────────────────────────────────────────────────────
 
     def run(self, url: str) -> ReplayResult:
@@ -331,14 +635,24 @@ class ReplayExecutor:
         actions: list[ReplayAction] = []
         failed: list[str] = []
         filled: set[str] = set()
+        failed_keys: set[str] = set()
+        matched_keys: set[str] = set()  # keys a playbook step matched (ask-pass gate)
+        unmatched_steps: list[Step] = []  # playbook steps with no index key (T2 / label drift)
+        locator_failed: list[tuple[str, Step, str]] = []  # (matched_key, step, failure) (T1)
 
         for step in playbook.steps:
             if step.action == "click":
                 continue  # replay is fill-only: Submit handling stays with the run drivers
             match = self._match_entry(step.field, index)
             if match is None:
-                continue  # field not on this form — per-field routing, playbook may be a superset
+                # field not on this form — per-field routing, playbook may be a
+                # superset. Kept as a rung-(c) candidate: if a required field is
+                # left unfilled below, a compatible unmatched step is the label-
+                # drift pairing the ONE repair call is for.
+                unmatched_steps.append(step)
+                continue
             matched_key, entry = match
+            matched_keys.add(matched_key)
             if entry["kind"] == "radio":
                 # group-level by nature (strict mode would reject it): the fresh
                 # snapshot entry + resolved option is the locator, not the recording
@@ -356,7 +670,8 @@ class ReplayExecutor:
                     selector = self._relocate(self.session.page, anchor, step.field)
                     if selector is None:
                         selectors = ", ".join(s.selector for s in step.strategies) or "(none recorded)"
-                        failed.append(f"{matched_key}: no recorded selector matched [{selectors}]")
+                        # T1 candidate: reported only if rung (c) cannot place it either
+                        locator_failed.append((matched_key, step, f"no recorded selector matched [{selectors}]"))
                         continue
                     logger.warning(
                         "heal: re-located %r via %s (%s%s)",
@@ -374,14 +689,17 @@ class ReplayExecutor:
             filled.add(matched_key)  # the PAGE's key — see _match_entry
             actions.append(ReplayAction(matched_key, step.action, step.value, "playbook"))
 
-        # remaining required fields: code template (text) → caller's matcher → honest
-        # report. Widened for Task 10: select/radio/checkbox route through the matcher
-        # with value→option mapping (V7) applied before execution.
+        # remaining required fields — deterministic pass (pass 1): code template
+        # (text) → caller's matcher with ask DISABLED. Widened for Task 10:
+        # select/radio/checkbox route through the matcher with value→option mapping
+        # (V7) applied before execution. New questions stay unanswered here on
+        # purpose: rung (c) repairs first, ask comes last (ordering rule below).
+        pending_ask: list[str] = []
         for key in keys:
             if key in filled or key not in index:
                 continue
             entry = index[key]
-            if not entry.get("required") or entry["kind"] not in ("text", "select", "radio", "checkbox"):
+            if not entry.get("required") or entry["kind"] not in _ANSWERABLE_KINDS:
                 continue
             kind = entry["kind"]
             answer = self.templates.answer_for(key, self.context) if kind == "text" else None
@@ -394,49 +712,65 @@ class ReplayExecutor:
                 except Exception as exc:  # noqa: BLE001 — V4-exhausted AI answer: fail THIS field, keep the run
                     logger.warning("matcher failed for %r: %s", key, exc)
                     failed.append(f"{key}: {exc}")
+                    failed_keys.add(key)
                     continue
                 source = "matcher"
             if answer is None:
-                continue  # reported below
-            action = "fill_text"
-            if kind == "select":
-                action = "select_option"
-                mapped = map_value_to_option(
-                    str(answer), entry.get("options", []), forbidden=forbidden_options_for(key)
-                )
-                if mapped is None:
-                    failed.append(f"{key}: value {answer!r} maps to no option (V7 guards/threshold)")
-                    continue
-                answer = mapped
-            elif kind == "radio":
-                action = "check"
-                mapped = map_value_to_option(
-                    str(answer),
-                    [str(label) for label in entry.get("labels", [])],
-                    forbidden=forbidden_options_for(key),
-                )
-                if mapped is None:
-                    failed.append(f"{key}: value {answer!r} maps to no option (V7 guards/threshold)")
-                    continue
-                answer = mapped
-            elif kind == "checkbox":
-                normalized_answer = str(answer).strip().casefold()
-                if normalized_answer in {"yes", "true", "1", "checked", "y"}:
-                    action = "check"
-                elif normalized_answer in {"no", "false", "0", "unchecked", "n"}:
-                    action = "uncheck"
-                else:
-                    failed.append(f"{key}: value {answer!r} is not a check/uncheck answer (V7 mapping)")
-                    continue
-            selector = entry["selector"]
-            try:
-                self._execute_and_verify(key, action, str(answer), entry, selector)
-            except Exception as exc:  # noqa: BLE001
-                logger.warning("replay failed for %r: %s", key, exc)
-                failed.append(f"{key} (via {selector!r}): {exc}")
+                pending_ask.append(key)
                 continue
-            filled.add(key)
-            actions.append(ReplayAction(key, action, str(answer), source))
+            if self._apply_answer(key, entry, answer, source, filled, actions, failed):
+                continue
+            failed_keys.add(key)
+
+        # ── rung (c): ONE repair call, after the deterministic paths and before
+        # ask(). Triggers: T1 = a matched step surviving (a)+(b) with no unique
+        # locator; T2 = a required/unaskable field left unfilled while an unmatched
+        # playbook step of compatible action kind exists (label drift).
+        if self.repair is not None:
+            self._repair_pass(
+                snapshot=snapshot,
+                playbook=playbook,
+                keys=keys,
+                index=index,
+                filled=filled,
+                actions=actions,
+                failed=failed,
+                failed_keys=failed_keys,
+                unmatched_steps=unmatched_steps,
+                locator_failed=locator_failed,
+            )
+
+        # T1: report only what rung (c) could not place either — the message still
+        # names the selectors tried (no silent skips).
+        for matched_key, step, reason in locator_failed:
+            if matched_key not in filled and matched_key not in failed_keys:
+                failed.append(f"{matched_key}: {reason}")
+
+        # ── ask pass (last): only fields still unfilled with NO compatible
+        # playbook candidate. A renamed learned field is repaired and re-keyed by
+        # rung (c) — never re-asked as 'new' (that would spend new-question rows
+        # and bypass the playbook patch).
+        if self.ask_matcher is not None:
+            for key in pending_ask:
+                if key in filled or key in failed_keys or key not in index:
+                    continue
+                entry = index[key]
+                if self._has_playbook_candidate(key, entry, matched_keys, unmatched_steps):
+                    continue
+                try:
+                    answer = self.ask_matcher(key)
+                except RunLimitExceeded:
+                    raise  # V8: a run limit stops the whole run
+                except Exception as exc:  # noqa: BLE001 — one field fails, the run continues
+                    logger.warning("ask failed for %r: %s", key, exc)
+                    failed.append(f"{key}: {exc}")
+                    failed_keys.add(key)
+                    continue
+                if answer is None:
+                    continue
+                if self._apply_answer(key, entry, answer, "matcher", filled, actions, failed):
+                    continue
+                failed_keys.add(key)
 
         # final V2 re-read of every filled field — catches page-side overwrites
         # (e.g. auto-fill clobbering earlier fields after an upload)
