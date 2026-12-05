@@ -661,7 +661,7 @@ def test_replay_checkbox_unrecognized_answer_fails_not_unchecks(sessions, tmp_pa
 
 def test_replay_ask_messages_include_feedback_and_exclude_sensitive() -> None:
     """V4 retry feedback reaches the prompt; V6 sensitive answers never do (V6)."""
-    from jobagent.replay.__main__ import _ask_messages
+    from jobagent.replay.runner import _ask_messages
 
     profile = load_profile(TEST_PROFILE_PATH)
     plain = _ask_messages("Describe your greatest failure", profile)[0]["content"]

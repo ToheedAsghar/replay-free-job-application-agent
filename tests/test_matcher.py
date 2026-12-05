@@ -290,7 +290,7 @@ def test_negation_handles_contractions() -> None:
 
 
 def test_ask_messages_include_public_profile_but_never_sensitive() -> None:
-    from jobagent.replay.__main__ import _ask_messages
+    from jobagent.replay.runner import _ask_messages
 
     messages = _ask_messages("What is your LinkedIn?", load_profile(TEST_PROFILE_PATH))
     content = messages[0]["content"]

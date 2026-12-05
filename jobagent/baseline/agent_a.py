@@ -269,6 +269,33 @@ def _llm_visible_snapshot(snapshot: dict) -> dict:
     }
 
 
+def mock_post_received(page: Any) -> bool:
+    """The mock ATS success signal on the page that follows a Submit click."""
+    try:
+        page.wait_for_load_state("load", timeout=10_000)
+        return json.loads(page.inner_text("body").strip()).get("status") == "received"
+    except Exception:  # noqa: BLE001 — a missing/unparseable page is simply "not received"
+        return False
+
+
+def save_playbook(builder: PlaybookBuilder, store: PlaybookStore, *, replace: bool = False) -> Path | None:
+    """Persist a gate-passing learn run; accumulates onto the same profile's playbook unless `replace`."""
+    saved = builder.build()
+    existing = None if replace else store.load(saved.ats_family)
+    if existing is not None and existing.profile_id != saved.profile_id:
+        print("replacing a playbook learned with a different or unrecorded profile")
+    elif existing is not None:
+        merged = PlaybookBuilder.from_playbook(existing)  # accumulate across learn runs
+        merged.absorb(saved)
+        saved = merged.build()
+    if not saved.steps:
+        print("playbook not saved (nothing recorded)")
+        return None
+    path = store.save(saved)
+    print(f"playbook saved: {path}")
+    return path
+
+
 class BaselineA:
     """AI-every-step baseline: fill the form, then report through the shared success gate."""
 
@@ -581,14 +608,6 @@ class BaselineA:
                 problems[key] = str(exc)
         return problems
 
-    def _post_received(self) -> bool:
-        page = self.session.page
-        try:
-            page.wait_for_load_state("load", timeout=10_000)
-            return json.loads(page.inner_text("body").strip()).get("status") == "received"
-        except Exception:  # noqa: BLE001 — a missing/unparseable page is simply "not received"
-            return False
-
     def _print_totals(self) -> None:
         totals = self.client.meter.totals(self.run_id)
         tokens = totals["prompt_tokens"] + totals["completion_tokens"]
@@ -690,7 +709,7 @@ class BaselineA:
                                 self.session.click(entry["selector"])
                             self.guard.note_action()
                             submit_clicked = True
-                            post_received = self._post_received()
+                            post_received = mock_post_received(self.session.page)
                         else:
                             self.session.click(entry["selector"])  # real mode: hard block fires here
                             self.guard.note_action()
@@ -772,20 +791,7 @@ def main(argv: list[str] | None = None) -> int:
         if not gate.ok:
             print("playbook not saved (run gate failed) — a working playbook is never overwritten")
         else:
-            saved = builder.build()
-            store = PlaybookStore(root=Path(args.store_root) if args.store_root else None)
-            existing = store.load(saved.ats_family)
-            if existing is not None and existing.profile_id != saved.profile_id:
-                print("replacing a playbook learned with a different or unrecorded profile")
-            elif existing is not None:
-                merged = PlaybookBuilder.from_playbook(existing)  # accumulate across learn runs
-                merged.absorb(saved)
-                saved = merged.build()
-            if saved.steps:
-                path = store.save(saved)
-                print(f"playbook saved: {path}")
-            else:
-                print("playbook not saved (nothing recorded)")
+            save_playbook(builder, PlaybookStore(root=Path(args.store_root) if args.store_root else None))
     return 0 if gate.ok else 1
 
 
