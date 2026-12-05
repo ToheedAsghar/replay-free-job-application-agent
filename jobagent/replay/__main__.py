@@ -1,6 +1,6 @@
 """Exit-check runner: replay a form twice and report tokens + determinism.
 
-Usage: python -m jobagent.replay <url> [--store-root PATH] [--no-ask] [--role R] [--company C]
+Usage: python -m jobagent.replay <url> [--store-root PATH] [--family NAME] [--no-ask] [--role R] [--company C]
 
 Runs the replay executor twice against the same playbook and prints:
 - each run's action log and result (filled / unfilled / failed)
@@ -71,6 +71,11 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Replay a form twice — tokens + determinism")
     parser.add_argument("url", help="form URL to replay against")
     parser.add_argument("--store-root", default=None, help="playbook/answer store root (default: storage/)")
+    parser.add_argument(
+        "--family",
+        default=None,
+        help="pin the ats_family playbook key instead of fingerprinting the page (broken-flow demo)",
+    )
     parser.add_argument("--no-ask", action="store_true", help="never spend AI calls on new questions")
     parser.add_argument("--role", default="", help="context for free-text templates")
     parser.add_argument("--company", default="", help="context for free-text templates")
@@ -122,7 +127,7 @@ def main(argv: list[str] | None = None) -> int:
                     ),
                 ),
             )
-            result = executor.run(args.url)
+            result = executor.run(args.url, family=args.family)
         results.append(result)
         print(f"--- replay run {attempt} (ats_family: {result.ats_family}) ---")
         for action in result.actions:

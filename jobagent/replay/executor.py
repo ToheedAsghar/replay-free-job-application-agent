@@ -363,9 +363,13 @@ class ReplayExecutor:
         matched key, not the playbook's, or the fall-through loop double-fills
         or reports a filled field as unfilled.
         """
-        if step_field in index:
-            return step_field, index[step_field]
-        for key, entry in index.items():
+        # buttons are never a fill/upload/check target: a break that leaves button text
+        # unchanged (hard break: "Attach" button vs the "Attach (v2)" file field) would
+        # otherwise route a learned field step onto an unrelated button key
+        fields = {key: entry for key, entry in index.items() if entry.get("kind") != "button"}
+        if step_field in fields:
+            return step_field, fields[step_field]
+        for key, entry in fields.items():
             if step_field in (entry.get("name"), entry.get("id")) or step_field in (entry.get("ids") or []):
                 return key, entry
         return None
@@ -460,6 +464,7 @@ class ReplayExecutor:
         matched_keys: set[str],
         unmatched_steps: list[Step],
         locator_failed: list[tuple[str, Step, str]],
+        order: dict[str, int],
     ) -> None:
         """Rung (c): ONE metered repair call per run, then validate + apply.
 
@@ -604,6 +609,7 @@ class ReplayExecutor:
                 continue
             filled.add(page_key)
             actions.append(ReplayAction(page_key, step.action, step.value, "playbook"))
+            order[page_key] = next(i for i, candidate in enumerate(playbook.steps) if candidate is step)
             # placed — the step is no longer an unmatched candidate, so it can no
             # longer gate a genuinely new question out of the ask pass
             unmatched_steps[:] = [candidate for candidate in unmatched_steps if candidate is not step]
@@ -666,11 +672,17 @@ class ReplayExecutor:
 
     # ── the run ───────────────────────────────────────────────────────────
 
-    def run(self, url: str) -> ReplayResult:
-        """Fill the form from the playbook + templates; return the action log."""
+    def run(self, url: str, *, family: str | None = None) -> ReplayResult:
+        """Fill the form from the playbook + templates; return the action log.
+
+        `family` pins the routing key instead of fingerprinting the page — the
+        broken-flow demo replays a break whose own fingerprint differs from the
+        learned one (`ats_family` hashes label-or-name-or-id), so the learned
+        playbook's key is passed explicitly (docs/plan.md demo 4).
+        """
         self.session.goto(url)
         snapshot = self.session.snapshot()
-        family = ats_family(url, snapshot)
+        family = family or ats_family(url, snapshot)
         playbook = self.store.load(family)
         if playbook is None:
             return ReplayResult(family, (), (f"no playbook for ats_family {family!r}",), ())
@@ -683,8 +695,9 @@ class ReplayExecutor:
         matched_keys: set[str] = set()  # keys a playbook step matched (ask-pass gate)
         unmatched_steps: list[Step] = []  # playbook steps with no index key (T2 / label drift)
         locator_failed: list[tuple[str, Step, str]] = []  # (matched_key, step, failure) (T1)
+        order: dict[str, int] = {}  # page key → playbook position (action log is reported in this order)
 
-        for step in playbook.steps:
+        for position, step in enumerate(playbook.steps):
             if step.action == "click":
                 continue  # replay is fill-only: Submit handling stays with the run drivers
             match = self._match_entry(step.field, index)
@@ -734,6 +747,7 @@ class ReplayExecutor:
                 failed_keys.add(matched_key)  # V2-failed: no longer a T2/ask target
                 continue
             filled.add(matched_key)  # the PAGE's key — see _match_entry
+            order[matched_key] = position
             actions.append(ReplayAction(matched_key, step.action, step.value, "playbook"))
 
         # remaining required fields — deterministic pass (pass 1): code template
@@ -788,6 +802,7 @@ class ReplayExecutor:
                 matched_keys=matched_keys,
                 unmatched_steps=unmatched_steps,
                 locator_failed=locator_failed,
+                order=order,
             )
 
         # T1: report only what rung (c) could not place either — the message still
@@ -838,4 +853,8 @@ class ReplayExecutor:
                 failed.append(f"{action.field}: final read-back failed — {exc}")
 
         unfilled = tuple(key for key in keys if key in index and index[key].get("required") and key not in filled)
+        # Reported in playbook order, not repair-append order: a run that heals (repaired
+        # steps land last) and the post-patch run that matches them directly then produce
+        # the same log. Fields outside the playbook (template/matcher) keep their order at the end.
+        actions.sort(key=lambda action: order.get(action.field, len(playbook.steps)))
         return ReplayResult(family, tuple(actions), tuple(failed), unfilled)

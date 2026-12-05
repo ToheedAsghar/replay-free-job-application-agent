@@ -10,6 +10,7 @@ import inspect
 import json
 import logging
 import threading
+from dataclasses import replace
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -701,6 +702,100 @@ def test_replay_runner_twice_and_identical(tmp_path: Path, form_url: str, capsys
     assert "REPLAY DETERMINISM: IDENTICAL" in out
     assert "LLM calls during replay: 0" in out
     assert f"ats_family: {family}" in out
+
+
+# ── Task 14: a learned field step never routes onto a button key (hard-break collision) ──
+
+
+def test_match_entry_never_routes_a_field_step_onto_a_button() -> None:
+    """Hard break: the file field is 'Attach (v2)' but the unchanged 'Attach' button keeps the old text.
+
+    The learned 'Attach' upload step must NOT match that button (it cannot drive it);
+    it stays unmatched so rung (c) can pair it with the real file field.
+    """
+    index = {
+        "Attach": {"kind": "button", "required": False, "selector": '[id="b1"]', "name": "", "id": "b1"},
+        "Attach (v2)": {
+            "kind": "file",
+            "required": False,
+            "selector": '[id="resume"]',
+            "name": "resume",
+            "id": "resume",
+        },
+    }
+    assert ReplayExecutor._match_entry("Attach", index) is None
+    # ordinary exact and name/id routing still works for real fields
+    index["First Name (v2)"] = {"kind": "text", "required": True, "selector": '[id="fn"]', "name": "fn", "id": "fn"}
+    assert ReplayExecutor._match_entry("First Name (v2)", index)[0] == "First Name (v2)"
+    assert ReplayExecutor._match_entry("fn", index)[0] == "First Name (v2)"
+
+
+# ── Task 14: --family pins the playbook key (broken-flow demo) ──
+
+
+def test_replay_family_override_pins_the_playbook_key(sessions, form_url: str, tmp_path: Path) -> None:
+    """ReplayExecutor.run(family=...) routes to the pinned playbook, not the page's own fingerprint."""
+    resume = tmp_path / "resume.pdf"
+    resume.write_bytes(b"%PDF-1.4")
+    _, playbook = _recorded_playbook(form_url, resume)
+    store = PlaybookStore(root=tmp_path / "store")
+    pinned = "learned-family"
+    store.save(replace(playbook, ats_family=pinned))
+
+    session = sessions(expected_domain="127.0.0.1")
+
+    def matcher(question: str) -> str | None:
+        return "Blue" if "favorite color" in question.casefold() else None
+
+    # pin: the saved key is found and filled even though the page fingerprints differently
+    result = _executor(session, store, matcher=matcher).run(form_url, family=pinned)
+    assert result.ok, (result.failed, result.unfilled)
+    assert result.ats_family == pinned
+    assert any(action.field == "Full name" for action in result.actions)
+
+    # no pin: the computed family has no playbook → honest failure
+    result = _executor(session, store, matcher=matcher).run(form_url)
+    assert not result.ok
+    assert result.ats_family != pinned
+    assert any("no playbook" in problem for problem in result.failed)
+
+
+def test_replay_runner_family_flag_passes_the_override(tmp_path: Path, form_url: str, capsys) -> None:
+    """python -m jobagent.replay --family NAME loads that playbook even for a differently-keyed page."""
+    from jobagent.replay.__main__ import main as replay_main
+
+    resume = tmp_path / "resume.pdf"
+    resume.write_bytes(b"%PDF-1.4")
+    _, playbook = _recorded_playbook(form_url, resume)
+    store_root = tmp_path / "store"
+    store = PlaybookStore(root=store_root)
+    pinned = "learned-family"
+    store.save(replace(playbook, ats_family=pinned))
+    store.save_answer(
+        question="What is your favorite color?",
+        raw='{"action": "fill_text", "field": "What is your favorite color?", "value": "Blue"}',
+        fields=["What is your favorite color?"],
+    )
+
+    code = replay_main(
+        [
+            form_url,
+            "--store-root",
+            str(store_root),
+            "--no-ask",
+            "--family",
+            pinned,
+            "--role",
+            "Engineer",
+            "--company",
+            "Acme",
+        ]
+    )
+    assert code == 0
+    out = capsys.readouterr().out
+    assert f"ats_family: {pinned}" in out
+    assert "REPLAY DETERMINISM: IDENTICAL" in out
+    assert "LLM calls during replay: 0" in out
 
 
 # ── review round: cross-company transfer, runner roundtrip, persistence safety ──
