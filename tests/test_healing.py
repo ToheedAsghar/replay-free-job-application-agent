@@ -1157,3 +1157,145 @@ def test_healed_and_post_patch_runs_log_actions_in_the_same_order(sessions, tmp_
         assert post_patch.actions == healed.actions
     finally:
         server.shutdown()
+
+
+# ── PR 1: duplicate-label uploads — honest failure, never a silent repair loop ──
+
+# Hard-break shape: two optional file inputs share the label "Attach (v2)" (resume first).
+DUPLICATE_UPLOAD_PAGE = """<!doctype html><html><body><form>
+  <label class="visually-hidden" for="bp_8">Attach (v2)</label>
+  <input id="bp_8" class="visually-hidden" type="file">
+  <label class="visually-hidden" for="bp_9">Attach (v2)</label>
+  <input id="bp_9" class="visually-hidden" type="file">
+  <button type="submit">Submit application</button>
+</form></body></html>"""
+
+NO_FILE_PAGE = """<!doctype html><html><body><form>
+  <label for="email">Email</label>
+  <input id="email" name="email" type="text">
+  <button type="submit">Submit application</button>
+</form></body></html>"""
+
+
+def _learned_resume_playbook(family: str, resume: Path) -> PlaybookBuilder:
+    builder = PlaybookBuilder(family)
+    builder.record_success(
+        field="Attach",
+        action="upload_file",
+        value=str(resume),
+        selector='[id="resume_old"]',
+        selector_type="css",
+        verified=True,
+    )
+    return builder
+
+
+def _resume(tmp_path: Path) -> Path:
+    resume = tmp_path / "resume.pdf"
+    resume.write_bytes(b"%PDF-1.4 test resume")
+    return resume
+
+
+def test_duplicate_label_upload_with_empty_repair_fails_run_and_keeps_store(sessions, tmp_path: Path) -> None:
+    server, url = _serve(tmp_path, DUPLICATE_UPLOAD_PAGE)
+    try:
+        session = sessions(expected_domain="127.0.0.1")
+        family = _family_of(session, url)
+        store = PlaybookStore(root=tmp_path / "store")
+        store.save(_learned_resume_playbook(family, _resume(tmp_path)).build())
+        playbook_path = store.playbooks_dir / f"{family}.json"
+        pristine = playbook_path.read_bytes()
+
+        repair_calls: list[dict] = []
+
+        def repair(payload: dict) -> list[dict]:
+            repair_calls.append(payload)
+            return []
+
+        result = _executor(session, store, repair=repair).run(url)
+
+        assert len(repair_calls) == 1  # the learned upload is offered for repair exactly once
+        assert repair_calls[0]["steps"][0]["field"] == "Attach"
+        assert repair_calls[0]["steps"][0]["previous_selectors"] == ['[id="resume_old"]']
+        assert not result.ok, "an unplaced learned upload with a spare file field must fail the run"
+        assert any(message.startswith("Attach") for message in result.failed), result.failed
+        assert playbook_path.read_bytes() == pristine  # V5: nothing patched
+        assert session.page.locator("#bp_8").evaluate("el => el.files.length") == 0
+    finally:
+        server.shutdown()
+
+
+def test_duplicate_label_upload_repaired_once_then_next_run_is_free(sessions, tmp_path: Path) -> None:
+    server, url = _serve(tmp_path, DUPLICATE_UPLOAD_PAGE)
+    try:
+        session = sessions(expected_domain="127.0.0.1")
+        family = _family_of(session, url)
+        store = PlaybookStore(root=tmp_path / "store")
+        store.save(_learned_resume_playbook(family, _resume(tmp_path)).build())
+
+        reply = json.dumps([{"step_field": "Attach", "page_key": "Attach (v2)", "selector": "#bp_8"}])
+        meter = Meter(path=tmp_path / "tokens.jsonl", pricing=TEST_PRICING)
+        repair = make_repair(run_id="upload-1", meter=meter, sdk=_fake_sdk(reply))
+
+        result1 = _executor(session, store, repair=repair).run(url)
+        assert result1.ok, (result1.failed, result1.unfilled)
+        assert session.page.locator("#bp_8").evaluate("el => el.files.length") == 1
+        assert store.load(family).step_for("Attach (v2)") is not None  # re-keyed and patched
+
+        repair_calls: list[dict] = []
+
+        def repair2(payload: dict) -> list[dict]:
+            repair_calls.append(payload)
+            return []
+
+        result2 = _executor(session, store, repair=repair2).run(url)
+        assert repair_calls == []  # the patched playbook matches directly
+        assert result2.ok, (result2.failed, result2.unfilled)
+        assert result2 == result1
+        assert len(_rows(tmp_path / "tokens.jsonl")) == 1  # one repair row, ever
+    finally:
+        server.shutdown()
+
+
+def test_unplaced_upload_without_spare_file_field_stays_ok(sessions, tmp_path: Path) -> None:
+    server, url = _serve(tmp_path, NO_FILE_PAGE)
+    try:
+        session = sessions(expected_domain="127.0.0.1")
+        family = _family_of(session, url)
+        store = PlaybookStore(root=tmp_path / "store")
+        builder = _learned_resume_playbook(family, _resume(tmp_path))
+        builder.record_success(
+            field="Email",
+            action="fill_text",
+            value="a@example.com",
+            selector='[id="email"]',
+            selector_type="css",
+            verified=True,
+        )
+        store.save(builder.build())
+
+        result = _executor(session, store, repair=lambda payload: []).run(url)
+
+        assert result.ok, (result.failed, result.unfilled)
+    finally:
+        server.shutdown()
+
+
+def test_repair_prompt_carries_previous_selectors_and_page_order_rule() -> None:
+    payload = {
+        "snapshot": {"fields": []},
+        "steps": [
+            {
+                "field": "Attach",
+                "action": "upload_file",
+                "failure": "label drift: no page field matches this step's field",
+                "previous_selectors": ['[id="resume_old"]'],
+                "value": "/secret/resume.pdf",
+            }
+        ],
+        "fields": ["Attach (v2)", "Attach (v2)#2"],
+    }
+    content = repair_messages(payload)[0]["content"]
+    assert '"previous_selectors": ["[id=\\"resume_old\\"]"]' in content
+    assert "/secret/resume.pdf" not in content
+    assert "in page order" in content
