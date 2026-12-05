@@ -18,8 +18,9 @@ is budget-checked and every executed fill is counted (V8) — not just repairs.
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from jobagent.baseline.agent_a import _field_is_sensitive, _llm_visible_snapshot, _sensitive_key, build_field_index
@@ -32,6 +33,7 @@ from jobagent.recorder import Playbook, PlaybookStore, Step, ats_family
 from jobagent.recorder.builder import SelectorStrategy, _xpath_literal
 from jobagent.replay.templates import FreeTextTemplates
 from jobagent.validation import ValidationError
+from jobagent.validation.ai_output import check_upload_allowed
 from jobagent.validation.retry import RunGuard, RunLimitExceeded
 from jobagent.validation.verify import verify_readback
 
@@ -126,6 +128,7 @@ class ReplayExecutor:
         ask_matcher: Callable[[str], str | None] | None = None,
         repair: Callable[[dict[str, Any]], list[dict[str, str]]] | None = None,
         guard: RunGuard | None = None,
+        allowed_uploads: Collection[Path] | None = None,
     ) -> None:
         self.session = session
         self.store = store
@@ -135,6 +138,7 @@ class ReplayExecutor:
         self.ask_matcher = ask_matcher
         self.repair = repair
         self.guard = guard
+        self.allowed_uploads = allowed_uploads  # None = unrestricted; the runner passes the resume
 
     # ── execution ─────────────────────────────────────────────────────────
 
@@ -191,6 +195,8 @@ class ReplayExecutor:
             waited += 100
 
     def _execute_and_verify(self, field: str, action: str, value: str, entry: dict[str, Any], selector: str) -> None:
+        if action == "upload_file" and self.allowed_uploads is not None:
+            check_upload_allowed(str(value), self.allowed_uploads)  # a playbook may name any file
         if self.guard is not None:
             self.guard.note_action()  # V8: EVERY executed fill counts, not only repaired ones
         page = self.session.page

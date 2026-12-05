@@ -18,7 +18,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from jobagent.browser.session import BrowserSession
-from jobagent.config import load_profile
+from jobagent.config import TEST_PROFILE_PATH, load_profile
 from jobagent.healing import make_repair, repair_messages
 from jobagent.healing.repair import parse_replacements
 from jobagent.llm.meter import Meter
@@ -74,7 +74,7 @@ def _family_of(session: BrowserSession, url: str) -> str:
 
 
 def _templates() -> FreeTextTemplates:
-    return FreeTextTemplates(load_profile()["templates"])
+    return FreeTextTemplates(load_profile(TEST_PROFILE_PATH)["templates"])
 
 
 def _executor(session: BrowserSession, store: PlaybookStore, **kwargs) -> ReplayExecutor:
@@ -1085,7 +1085,10 @@ def test_replay_runner_heals_hard_break_with_single_repair_row(tmp_path: Path, c
 
         from jobagent.replay.__main__ import main as replay_main
 
-        code = replay_main([url, "--store-root", str(store_root), "--role", "Engineer", "--company", "Acme"])
+        code = replay_main(
+            [url, "--store-root", str(store_root), "--role", "Engineer", "--company", "Acme"]
+            + ["--profile", str(TEST_PROFILE_PATH)]
+        )
         assert code == 0
         out = capsys.readouterr().out
 

@@ -1,6 +1,7 @@
 """Exit-check runner: replay a form twice and report tokens + determinism.
 
-Usage: python -m jobagent.replay <url> [--store-root PATH] [--family NAME] [--no-ask] [--role R] [--company C]
+Usage: python -m jobagent.replay <url> [--profile PATH] [--store-root PATH] [--family NAME] [--no-ask]
+                                 [--role R] [--company C]
 
 Runs the replay executor twice against the same playbook and prints:
 - each run's action log and result (filled / unfilled / failed)
@@ -23,7 +24,7 @@ from urllib.parse import urlparse
 from uuid import uuid4
 
 from jobagent.browser.session import BrowserSession
-from jobagent.config import load_profile
+from jobagent.config import ProfileNotFoundError, hide_local_paths, llm_profile, load_profile, profile_resume
 from jobagent.healing import make_repair
 from jobagent.llm.client import LLMClient
 from jobagent.llm.meter import Meter
@@ -40,17 +41,16 @@ def _ask_messages(question: str, profile: dict, feedback: str | None = None) -> 
     Demands bare JSON with no prose/fences (V1 rejects anything else); `feedback`
     carries V4's concrete error on the single retry.
     """
-    public = {key: value for key, value in profile.items() if key != "sensitive"}
     content = (
         "Answer this job-application question. Reply with exactly one JSON object and nothing else "
         "(no code fences, no prose): "
         '{"action": "fill_text", "field": "<question>", "value": "<answer>"}. '
-        f"Profile (facts and standard fields — answer only from these): {json.dumps(public)}\n"
+        f"Profile (facts and standard fields — answer only from these): {json.dumps(llm_profile(profile))}\n"
         f"Question: {question}"
     )
     if feedback:
         content += f"\nPrevious attempt failed: {feedback}\nFix it and reply again with exactly one JSON object."
-    return [{"role": "user", "content": content}]
+    return [{"role": "user", "content": hide_local_paths(content, profile)}]
 
 
 def _make_ask(run_id: str, meter: Meter, profile: dict) -> Callable[[str, str | None], str]:
@@ -70,6 +70,7 @@ def _make_ask(run_id: str, meter: Meter, profile: dict) -> Callable[[str, str | 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Replay a form twice — tokens + determinism")
     parser.add_argument("url", help="form URL to replay against")
+    parser.add_argument("--profile", default=None, help="profile JSON (default: ~/.jobagent/profile.json)")
     parser.add_argument("--store-root", default=None, help="playbook/answer store root (default: storage/)")
     parser.add_argument(
         "--family",
@@ -82,7 +83,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--company", default="", help="context for free-text templates")
     args = parser.parse_args(argv)
 
-    profile = load_profile()
+    try:
+        profile = load_profile(args.profile)
+    except ProfileNotFoundError as exc:
+        parser.error(str(exc))
+    resume = profile_resume(profile)
     store = PlaybookStore(root=Path(args.store_root) if args.store_root else None)
     templates = FreeTextTemplates(profile["templates"])
     context = {"role": args.role, "company": args.company}
@@ -114,6 +119,7 @@ def main(argv: list[str] | None = None) -> int:
                 store=store,
                 templates=templates,
                 context=context,
+                allowed_uploads=[resume] if resume is not None else [],
                 matcher=resolver.answer,
                 ask_matcher=ask_resolver.answer if ask_resolver else None,
                 repair=make_repair(run_id=run_id, meter=meter),

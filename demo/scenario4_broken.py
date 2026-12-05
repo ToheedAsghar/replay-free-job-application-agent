@@ -35,6 +35,8 @@ BROKEN = REPO / "broken_page"
 METER_PATH = REPO / "storage" / "runs" / "tokens.jsonl"
 PY = sys.executable
 ROLE_ARGS = ["--role", "Engineer", "--company", "Acme"]
+# the demo runs on the test fixture, never on the user's ~/.jobagent folder
+PROFILE_ARGS = ["--profile", str(REPO / "test_data" / "profile.json")]
 
 
 class DemoFailure(AssertionError):
@@ -104,7 +106,8 @@ def resume_uploaded(actions: list[str], field: str) -> bool:
 def replay(url: str, store: Path, family: str, label: str) -> tuple[subprocess.CompletedProcess[str], dict[str, Any]]:
     """One runner invocation (2 attempts), pinned to the learned family."""
     rows_before = len(meter_rows())
-    proc = run_cli(["-m", "jobagent.replay", url, "--store-root", str(store), "--family", family, *ROLE_ARGS])
+    args = ["-m", "jobagent.replay", url, "--store-root", str(store), "--family", family]
+    proc = run_cli([*args, *ROLE_ARGS, *PROFILE_ARGS])
     parsed = parse_replay(proc.stdout)
     meter = leg_meter(rows_before)
     print(f"-- {label}: exit {proc.returncode}, ok={parsed['oks']}, determinism={parsed['determinism']}")
@@ -135,6 +138,7 @@ def main() -> int:
                 "scenario4-learn",
                 "--store-root",
                 str(store),
+                *PROFILE_ARGS,
             ]
         )
         check(learn.returncode == 0, "learn leg exits 0")

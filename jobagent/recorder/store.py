@@ -54,7 +54,7 @@ class PlaybookStore:
         return self.root / "memory"
 
     def _playbook_path(self, ats_family: str) -> Path:
-        """Resolve a family filename that cannot escape playbooks_dir (cf. V1's upload dir)."""
+        """Resolve a family filename that cannot escape playbooks_dir (cf. V1's upload check)."""
         if not _SAFE_FAMILY.match(ats_family or ""):
             raise ValueError(f"invalid ats_family {ats_family!r}: expected a plain name without path separators")
         path = (self.playbooks_dir / f"{ats_family}.json").resolve()

@@ -19,7 +19,7 @@ import pytest
 
 import jobagent.replay.executor as executor_module
 from jobagent.browser.session import BrowserSession
-from jobagent.config import load_profile
+from jobagent.config import TEST_PROFILE_PATH, load_profile
 from jobagent.recorder import PlaybookBuilder, PlaybookStore, SelectorStrategy, ats_family
 from jobagent.replay import FreeTextTemplates, ReplayExecutor
 
@@ -109,7 +109,7 @@ def store_with_playbook(tmp_path: Path, form_url: str) -> tuple[PlaybookStore, s
 
 
 def _templates() -> FreeTextTemplates:
-    return FreeTextTemplates(load_profile()["templates"])
+    return FreeTextTemplates(load_profile(TEST_PROFILE_PATH)["templates"])
 
 
 def _executor(session: BrowserSession, store: PlaybookStore, **kwargs) -> ReplayExecutor:
@@ -455,7 +455,7 @@ def test_replay_upload_tolerates_transient_input_detach(sessions, tmp_path: Path
 
 
 def test_free_text_templates_render_or_decline() -> None:
-    templates = FreeTextTemplates(load_profile()["templates"])
+    templates = FreeTextTemplates(load_profile(TEST_PROFILE_PATH)["templates"])
     context = {"role": "Engineer", "company": "Acme"}
     # matches and renders with context
     assert "Acme" in str(templates.answer_for("Why do you want to work here?", context))
@@ -582,7 +582,7 @@ def test_replay_final_read_back_catches_auto_fill_overwrite(sessions, tmp_path: 
 
 
 def test_free_text_templates_decline_blank_context_values() -> None:
-    templates = FreeTextTemplates(load_profile()["templates"])
+    templates = FreeTextTemplates(load_profile(TEST_PROFILE_PATH)["templates"])
     # template renders, but the used value is blank → None, never "I want to join  because…"
     assert templates.answer_for("Why do you want to work here?", {"company": ""}) is None
     assert templates.answer_for("Why this role?", {"role": " "}) is None
@@ -658,7 +658,7 @@ def test_replay_ask_messages_include_feedback_and_exclude_sensitive() -> None:
     """V4 retry feedback reaches the prompt; V6 sensitive answers never do (V6)."""
     from jobagent.replay.__main__ import _ask_messages
 
-    profile = load_profile()
+    profile = load_profile(TEST_PROFILE_PATH)
     plain = _ask_messages("Describe your greatest failure", profile)[0]["content"]
     assert "Describe your greatest failure" in plain
     assert "Previous attempt failed" not in plain
@@ -675,6 +675,13 @@ def test_replay_ask_messages_include_feedback_and_exclude_sensitive() -> None:
     for content in (plain, retried):
         for value in distinctive:
             assert value not in content
+
+
+def _profile_beside(folder: Path) -> Path:
+    """The test profile copied next to a tmp resume, so replay may upload that file."""
+    path = folder / "profile.json"
+    path.write_text(TEST_PROFILE_PATH.read_text(encoding="utf-8"), encoding="utf-8")
+    return path
 
 
 def test_replay_runner_twice_and_identical(tmp_path: Path, form_url: str, capsys) -> None:
@@ -696,6 +703,7 @@ def test_replay_runner_twice_and_identical(tmp_path: Path, form_url: str, capsys
 
     code = replay_main(
         [form_url, "--store-root", str(store_root), "--no-ask", "--role", "Engineer", "--company", "Acme"]
+        + ["--profile", str(_profile_beside(tmp_path))]
     )
     assert code == 0
     out = capsys.readouterr().out
@@ -789,6 +797,8 @@ def test_replay_runner_family_flag_passes_the_override(tmp_path: Path, form_url:
             "Engineer",
             "--company",
             "Acme",
+            "--profile",
+            str(_profile_beside(tmp_path)),
         ]
     )
     assert code == 0
@@ -866,7 +876,11 @@ def test_learned_playbook_transfers_across_companies(tmp_path: Path, sessions) -
     client = scripted(script)
     with BrowserSession(expected_domain="127.0.0.1", allow_submit=False) as session:
         agent = BaselineA(
-            client=client, session=session, profile=load_profile(), run_id="learn-transfer", builder=builder
+            client=client,
+            session=session,
+            profile=load_profile(TEST_PROFILE_PATH),
+            run_id="learn-transfer",
+            builder=builder,
         )
         gate = agent.run(url_a)
     assert gate.ok, gate.failed_checks

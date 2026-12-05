@@ -3,6 +3,8 @@ from __future__ import annotations
 import importlib.util
 from pathlib import Path
 
+import pytest
+
 REPO = Path(__file__).resolve().parent.parent
 
 
@@ -41,3 +43,26 @@ def test_parse_replay_keeps_upload_lines_in_the_action_log() -> None:
     ]
     assert parsed["oks"] == ["True"]
     assert parsed["determinism"] == "IDENTICAL"
+
+
+def test_learn_and_replay_legs_use_the_test_profile(monkeypatch, tmp_path: Path) -> None:
+    """The demo must never read (or upload from) the user's ~/.jobagent folder."""
+    driver = _load_driver()
+    calls: list[list[str]] = []
+
+    class Stop(Exception):
+        pass
+
+    def fake_run_cli(args: list[str]):
+        calls.append(args)
+        raise Stop
+
+    monkeypatch.setattr(driver, "run_cli", fake_run_cli)
+    monkeypatch.setattr(driver.tempfile, "mkdtemp", lambda **_: str(tmp_path))
+    with pytest.raises(Stop):
+        driver.main()  # first leg: learn
+    with pytest.raises(Stop):
+        driver.replay("http://x/", tmp_path, "family", "label")
+    assert len(calls) == 2
+    for args in calls:
+        assert args[args.index("--profile") + 1] == str(REPO / "test_data" / "profile.json")

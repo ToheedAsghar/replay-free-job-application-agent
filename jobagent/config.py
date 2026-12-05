@@ -1,4 +1,4 @@
-"""Configuration: .env API-key loading, canonical paths, and the test profile loader."""
+"""Configuration: .env API-key loading, canonical paths, and the profile loader."""
 
 from __future__ import annotations
 
@@ -7,7 +7,9 @@ import os
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-PROFILE_PATH = REPO_ROOT / "test_data" / "profile.json"
+# the user's own profile and resume live outside the repo; test_data/ is the test fixture
+DEFAULT_PROFILE_PATH = Path.home() / ".jobagent" / "profile.json"
+TEST_PROFILE_PATH = REPO_ROOT / "test_data" / "profile.json"
 PRICING_PATH = REPO_ROOT / "jobagent" / "llm" / "pricing.json"
 ENV_PATH = REPO_ROOT / ".env"
 
@@ -65,6 +67,49 @@ def load_pricing(path: Path = PRICING_PATH) -> dict:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def load_profile(path: Path = PROFILE_PATH) -> dict:
-    """Load test_data/profile.json — the single source of all answers (standard, facts, sensitive, templates)."""
-    return json.loads(path.read_text(encoding="utf-8"))
+class ProfileNotFoundError(FileNotFoundError):
+    """No profile at the expected path."""
+
+
+def load_profile(path: str | Path | None = None) -> dict:
+    """Load a profile — the single source of all answers (standard, facts, sensitive, templates).
+
+    Defaults to DEFAULT_PROFILE_PATH. A relative standard.resume_path is resolved
+    against the profile file's folder, so callers always get a usable path.
+    """
+    path = Path(path if path is not None else DEFAULT_PROFILE_PATH).expanduser().absolute()
+    if not path.is_file():
+        raise ProfileNotFoundError(
+            f"profile not found: expected {path} (create it, with the resume beside it, or pass --profile PATH)"
+        )
+    profile = json.loads(path.read_text(encoding="utf-8"))
+    standard = profile.get("standard", {})
+    if standard.get("resume_path"):
+        standard["resume_path"] = str(path.parent / standard["resume_path"])  # an absolute path wins the join
+    return profile
+
+
+def profile_resume(profile: dict) -> Path | None:
+    """The one file the profile allows to be uploaded, or None when it names none."""
+    resume = profile.get("standard", {}).get("resume_path")
+    return Path(resume) if resume else None
+
+
+def llm_profile(profile: dict) -> dict:
+    """The profile as a prompt may carry it: no `sensitive` (V6), and the resume as a bare file name."""
+    public = {key: value for key, value in profile.items() if key != "sensitive"}
+    resume = profile_resume(profile)
+    if resume is not None:
+        public["standard"] = {**public["standard"], "resume_path": resume.name}
+    return public
+
+
+def hide_local_paths(text: str, profile: dict) -> str:
+    """Strip the resume's folder (and the home folder) from prompt text such as error feedback."""
+    resume = profile_resume(profile)
+    replacements = [(str(resume), resume.name)] if resume is not None else []
+    replacements.append((str(Path.home()), "~"))
+    for path, shown in replacements:
+        for form in (path, json.dumps(path)[1:-1]):  # raw, and as it appears inside JSON
+            text = text.replace(form, shown)
+    return text

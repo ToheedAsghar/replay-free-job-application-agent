@@ -1,5 +1,6 @@
 """Tests for jobagent.config — .env API-key loading and canonical repo paths."""
 
+import json
 from pathlib import Path
 
 import pytest
@@ -67,6 +68,46 @@ def test_get_api_key_missing_raises_helpful_error(monkeypatch: pytest.MonkeyPatc
 
 
 def test_canonical_paths_point_into_the_repo() -> None:
-    assert config.PROFILE_PATH == config.REPO_ROOT / "test_data" / "profile.json"
+    assert config.TEST_PROFILE_PATH == config.REPO_ROOT / "test_data" / "profile.json"
     assert config.PRICING_PATH == config.REPO_ROOT / "jobagent" / "llm" / "pricing.json"
     assert config.ENV_PATH == config.REPO_ROOT / ".env"
+
+
+def _write_profile(folder: Path, resume_path: str) -> Path:
+    folder.mkdir(parents=True, exist_ok=True)
+    profile = folder / "profile.json"
+    profile.write_text(json.dumps({"standard": {"resume_path": resume_path}}), encoding="utf-8")
+    return profile
+
+
+def test_default_profile_path_is_in_the_users_jobagent_folder() -> None:
+    assert config.DEFAULT_PROFILE_PATH == Path.home() / ".jobagent" / "profile.json"
+
+
+def test_load_profile_without_a_path_reads_the_default(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    default = _write_profile(tmp_path / ".jobagent", "resume.pdf")
+    monkeypatch.setattr(config, "DEFAULT_PROFILE_PATH", default)
+    assert config.load_profile()["standard"]["resume_path"] == str(default.parent / "resume.pdf")
+
+
+def test_load_profile_missing_file_names_the_expected_path(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    expected = tmp_path / ".jobagent" / "profile.json"
+    monkeypatch.setattr(config, "DEFAULT_PROFILE_PATH", expected)
+    with pytest.raises(config.ProfileNotFoundError) as excinfo:
+        config.load_profile()
+    assert str(expected) in str(excinfo.value)
+
+
+def test_relative_resume_path_resolves_against_the_profile_folder(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _write_profile(tmp_path / "me", "docs/cv.pdf")
+    monkeypatch.chdir(tmp_path)  # a relative --profile PATH still yields an absolute resume path
+    loaded = config.load_profile(Path("me/profile.json"))
+    assert loaded["standard"]["resume_path"] == str(tmp_path / "me" / "docs" / "cv.pdf")
+
+
+def test_absolute_resume_path_is_used_as_is(tmp_path: Path) -> None:
+    absolute = str(tmp_path / "elsewhere" / "cv.pdf")
+    profile = _write_profile(tmp_path / "me", absolute)
+    assert config.load_profile(profile)["standard"]["resume_path"] == absolute
