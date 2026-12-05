@@ -1,5 +1,7 @@
 """Tests for test_data/profile.json — structure of the single source of all answers."""
 
+from pathlib import Path
+
 from jobagent import config
 
 SECTIONS = {"standard", "facts", "sensitive", "templates"}
@@ -20,20 +22,21 @@ SENSITIVE_CATEGORIES = {
 
 
 def test_profile_has_exactly_the_four_sections() -> None:
-    profile = config.load_profile()
+    profile = config.load_profile(config.TEST_PROFILE_PATH)
     assert set(profile) == SECTIONS
 
 
 def test_standard_section_has_required_fields_and_existing_resume() -> None:
-    standard = config.load_profile()["standard"]
+    standard = config.load_profile(config.TEST_PROFILE_PATH)["standard"]
     for key in ("full_name", "email", "phone", "city", "resume_path"):
         assert standard[key], f"standard.{key} must be set"
-    resume = config.resolve_path(standard["resume_path"])
+    resume = Path(standard["resume_path"])
+    assert resume == config.TEST_PROFILE_PATH.parent / "resume.pdf"
     assert resume.is_file(), f"resume_path must point to an existing file: {resume}"
 
 
 def test_every_fact_has_a_value_and_accepted_wordings() -> None:
-    facts = config.load_profile()["facts"]
+    facts = config.load_profile(config.TEST_PROFILE_PATH)["facts"]
     assert facts, "profile must define at least one fact"
     for key, fact in facts.items():
         assert fact["value"], f"facts.{key}.value must be set"
@@ -43,14 +46,14 @@ def test_every_fact_has_a_value_and_accepted_wordings() -> None:
 
 
 def test_sensitive_categories_all_present_as_fixed_values() -> None:
-    sensitive = config.load_profile()["sensitive"]
+    sensitive = config.load_profile(config.TEST_PROFILE_PATH)["sensitive"]
     assert set(sensitive) == SENSITIVE_CATEGORIES
     for key, value in sensitive.items():
         assert isinstance(value, str) and value.strip(), f"sensitive.{key} must be a fixed non-empty string"
 
 
 def test_templates_are_non_empty_strings() -> None:
-    templates = config.load_profile()["templates"]
+    templates = config.load_profile(config.TEST_PROFILE_PATH)["templates"]
     assert templates, "profile must define free-text templates"
     for key, text in templates.items():
         assert isinstance(text, str) and text.strip(), f"templates.{key} must be a non-empty string"

@@ -18,7 +18,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from jobagent.browser.session import BrowserSession
-from jobagent.config import load_profile
+from jobagent.config import TEST_PROFILE_PATH, load_profile, profile_fingerprint
 from jobagent.healing import make_repair, repair_messages
 from jobagent.healing.repair import parse_replacements
 from jobagent.llm.meter import Meter
@@ -26,6 +26,7 @@ from jobagent.recorder import PlaybookBuilder, PlaybookStore, ats_family
 from jobagent.replay import FreeTextTemplates, ReplayExecutor
 from jobagent.validation.retry import RunGuard, RunLimitExceeded, RunLimits
 
+TEST_PROFILE_ID = profile_fingerprint(load_profile(TEST_PROFILE_PATH))
 TEST_PRICING = {"gpt-4o": {"input_per_1m": 2.5, "output_per_1m": 10.0}}
 
 # Soft break: ids+names renamed, label text intact (Task 13's soft derivation).
@@ -74,17 +75,20 @@ def _family_of(session: BrowserSession, url: str) -> str:
 
 
 def _templates() -> FreeTextTemplates:
-    return FreeTextTemplates(load_profile()["templates"])
+    return FreeTextTemplates(load_profile(TEST_PROFILE_PATH)["templates"])
 
 
 def _executor(session: BrowserSession, store: PlaybookStore, **kwargs) -> ReplayExecutor:
     context = {"role": "Software Engineer", "company": "Acme"}
-    return ReplayExecutor(session=session, store=store, templates=_templates(), context=context, **kwargs)
+    profile = load_profile(TEST_PROFILE_PATH)
+    return ReplayExecutor(
+        session=session, store=store, templates=_templates(), profile=profile, context=context, **kwargs
+    )
 
 
 def _learned_full_name_playbook(family: str) -> PlaybookBuilder:
     """The playbook a learn run recorded on the ORIGINAL page (old ids, old label)."""
-    builder = PlaybookBuilder(family)
+    builder = PlaybookBuilder(family, TEST_PROFILE_ID)
     builder.record_success(
         field="Full name",
         action="fill_text",
@@ -421,7 +425,7 @@ def test_repair_ambiguous_anchor_applies_own_uniqueness_only(sessions, tmp_path:
         session = sessions(expected_domain="127.0.0.1")
         family = _family_of(session, url)
         store = PlaybookStore(root=tmp_path / "store")
-        builder = PlaybookBuilder(family)
+        builder = PlaybookBuilder(family, TEST_PROFILE_ID)
         builder.record_success(
             field="email",
             action="fill_text",
@@ -571,7 +575,7 @@ FAVORITE_PAGE = """<!doctype html><html><body><form>
 def _superset_playbook(family: str) -> PlaybookBuilder:
     """Learned on the original page: the real field ('Full name') plus a superset
     step ('Company') that exists in the playbook but not on this form."""
-    builder = PlaybookBuilder(family)
+    builder = PlaybookBuilder(family, TEST_PROFILE_ID)
     builder.record_success(
         field="Full name",
         action="fill_text",
@@ -667,7 +671,7 @@ def test_t2_never_targets_t1_claimed_key(sessions, tmp_path: Path) -> None:
         session = sessions(expected_domain="127.0.0.1")
         family = _family_of(session, url)
         store = PlaybookStore(root=tmp_path / "store")
-        builder = PlaybookBuilder(family)
+        builder = PlaybookBuilder(family, TEST_PROFILE_ID)
         builder.record_success(
             field="full_name",
             action="fill_text",
@@ -728,7 +732,7 @@ def test_repair_radio_group_passes_group_level_locator_check(sessions, tmp_path:
     try:
         session = sessions(expected_domain="127.0.0.1")
         family = _family_of(session, url)
-        builder = PlaybookBuilder(family)
+        builder = PlaybookBuilder(family, TEST_PROFILE_ID)
         builder.record_success(
             field="Relocate?",
             action="check",
@@ -781,7 +785,7 @@ def test_repair_radio_executes_the_validated_selector(sessions, tmp_path: Path) 
     try:
         session = sessions(expected_domain="127.0.0.1")
         family = _family_of(session, url)
-        builder = PlaybookBuilder(family)
+        builder = PlaybookBuilder(family, TEST_PROFILE_ID)
         builder.record_success(
             field="Relocate?",
             action="check",
@@ -885,7 +889,7 @@ def test_run_guard_budget_stops_before_ask_call(sessions, tmp_path: Path) -> Non
         store = PlaybookStore(root=tmp_path / "store")
         # an off-form step: kind-compatible with 'Given name' but label-dissimilar,
         # so it does not gate the field out of the ask pass
-        builder = PlaybookBuilder(family)
+        builder = PlaybookBuilder(family, TEST_PROFILE_ID)
         builder.record_success(
             field="Company",
             action="fill_text",
@@ -919,7 +923,7 @@ def test_run_guard_budget_stops_before_matcher_call(sessions, tmp_path: Path) ->
         session = sessions(expected_domain="127.0.0.1")
         family = _family_of(session, url)
         store = PlaybookStore(root=tmp_path / "store")
-        builder = PlaybookBuilder(family)
+        builder = PlaybookBuilder(family, TEST_PROFILE_ID)
         builder.record_success(
             field="Company",
             action="fill_text",
@@ -961,7 +965,7 @@ def test_run_guard_counts_every_fill_as_page_action(sessions, tmp_path: Path) ->
         session = sessions(expected_domain="127.0.0.1")
         family = _family_of(session, url)
         store = PlaybookStore(root=tmp_path / "store")
-        builder = PlaybookBuilder(family)
+        builder = PlaybookBuilder(family, TEST_PROFILE_ID)
         builder.record_success(
             field="Full name",
             action="fill_text",
@@ -1006,7 +1010,7 @@ def test_failed_playbook_field_is_not_a_repair_target(sessions, tmp_path: Path) 
         session = sessions(expected_domain="127.0.0.1")
         family = _family_of(session, url)
         store = PlaybookStore(root=tmp_path / "store")
-        builder = PlaybookBuilder(family)
+        builder = PlaybookBuilder(family, TEST_PROFILE_ID)
         builder.record_success(
             field="Email",
             action="fill_text",
@@ -1085,7 +1089,10 @@ def test_replay_runner_heals_hard_break_with_single_repair_row(tmp_path: Path, c
 
         from jobagent.replay.__main__ import main as replay_main
 
-        code = replay_main([url, "--store-root", str(store_root), "--role", "Engineer", "--company", "Acme"])
+        code = replay_main(
+            [url, "--store-root", str(store_root), "--role", "Engineer", "--company", "Acme"]
+            + ["--profile", str(TEST_PROFILE_PATH)]
+        )
         assert code == 0
         out = capsys.readouterr().out
 
@@ -1178,7 +1185,7 @@ NO_FILE_PAGE = """<!doctype html><html><body><form>
 
 
 def _learned_resume_playbook(family: str, resume: Path) -> PlaybookBuilder:
-    builder = PlaybookBuilder(family)
+    builder = PlaybookBuilder(family, TEST_PROFILE_ID)
     builder.record_success(
         field="Attach",
         action="upload_file",

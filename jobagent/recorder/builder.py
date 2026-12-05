@@ -39,6 +39,7 @@ class Playbook:
 
     ats_family: str
     steps: list[Step]
+    profile_id: str = ""  # fingerprint of the profile whose values were recorded
 
     def step_for(self, field: str) -> Step | None:
         return next((step for step in self.steps if step.field == field), None)
@@ -115,15 +116,16 @@ def ranked_strategies(snapshot_field: dict) -> list[SelectorStrategy]:
 class PlaybookBuilder:
     """Assembles a playbook from executed, verified actions (V5: validated only)."""
 
-    def __init__(self, ats_family: str) -> None:
+    def __init__(self, ats_family: str, profile_id: str = "") -> None:
         self.ats_family = ats_family
+        self.profile_id = profile_id
         self._steps: dict[str, Step] = {}
         self._order: list[str] = []
 
     @classmethod
     def from_playbook(cls, playbook: Playbook) -> PlaybookBuilder:
         """Seed a builder from a loaded playbook so counters accumulate across runs."""
-        builder = cls(playbook.ats_family)
+        builder = cls(playbook.ats_family, playbook.profile_id)
         for step in playbook.steps:
             builder._order.append(step.field)
             builder._steps[step.field] = Step(
@@ -212,4 +214,4 @@ class PlaybookBuilder:
             for key in self._order
             for step in (self._steps[key],)
         ]
-        return Playbook(ats_family=self.ats_family, steps=steps)
+        return Playbook(ats_family=self.ats_family, steps=steps, profile_id=self.profile_id)

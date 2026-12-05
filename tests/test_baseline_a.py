@@ -121,15 +121,15 @@ def _agent(
     run_id: str,
     *,
     limits: RunLimits | None = None,
-    upload_dir: Path | None = None,
+    allowed_uploads: list[Path] | None = None,
 ) -> BaselineA:
     return BaselineA(
         client=client,
         session=session,
-        profile=config.load_profile(),
+        profile=config.load_profile(config.TEST_PROFILE_PATH),
         run_id=run_id,
         limits=limits,
-        upload_dir=upload_dir,
+        allowed_uploads=allowed_uploads,
     )
 
 
@@ -209,7 +209,7 @@ def test_baseline_a_real_mode_submit_is_blocked_and_gate_passes_fill_only(tmp_pa
 
 
 def _bare_agent() -> BaselineA:
-    return BaselineA(client=MagicMock(), session=MagicMock(), profile=config.load_profile())
+    return BaselineA(client=MagicMock(), session=MagicMock(), profile=config.load_profile(config.TEST_PROFILE_PATH))
 
 
 def test_selector_for_uses_escaped_attribute_form() -> None:
@@ -821,7 +821,7 @@ def test_two_unmounting_file_inputs_read_their_own_chips(tmp_path: Path) -> None
     url = f"http://127.0.0.1:{server.server_address[1]}/index.html"
     try:
         run_id = "two-file-chips"
-        # both files inside the agent's allowed upload dir (tmp_path)
+        # both files are explicitly allowed for this agent
         resume = str(tmp_path / "resume.pdf")
         Path(resume).write_bytes(b"%PDF-1.4 resume")
         cover = str(tmp_path / "cover.pdf")
@@ -833,7 +833,7 @@ def test_two_unmounting_file_inputs_read_their_own_chips(tmp_path: Path) -> None
         ]
         client, sdk = _script_client(tmp_path, run_id, script)
         with BrowserSession(expected_domain="127.0.0.1", allow_submit=False) as session:
-            agent = _agent(client, session, run_id, upload_dir=tmp_path)
+            agent = _agent(client, session, run_id, allowed_uploads=[Path(resume), Path(cover)])
             gate = agent.run(url)
         assert gate.ok, gate.failed_checks
         # no V4 detours: each read-back matched its own chip ("name (Remove)" format included)
@@ -1041,7 +1041,7 @@ def test_post_loop_verify_survives_all_fields_unmounting(tmp_path: Path) -> None
         script = [json.dumps({"action": "upload_file", "field": "Resume", "value": resume})]
         client, _ = _script_client(tmp_path, run_id, script)
         with BrowserSession(expected_domain="127.0.0.1", allow_submit=False) as session:
-            agent = _agent(client, session, run_id, upload_dir=tmp_path)
+            agent = _agent(client, session, run_id, allowed_uploads=[Path(resume)])
             agent.max_steps = 1  # cap right after the upload executes
             gate = agent.run(url)
         # the upload was V2-verified at fill time; unmounting must not void it
@@ -1090,12 +1090,25 @@ def test_main_record_then_replay_runner_roundtrip(
     monkeypatch.setattr(agent_mod, "LLMClient", lambda meter=None, run_id="": scripted)
     store_root = tmp_path / "store"
 
-    code = agent_mod.main([mock_url, "--mock", "--record", "--store-root", str(store_root), "--run-id", "roundtrip"])
+    profile_args = ["--profile", str(config.TEST_PROFILE_PATH)]
+    code = agent_mod.main(
+        [mock_url, "--mock", "--record", "--store-root", str(store_root), "--run-id", "roundtrip", *profile_args]
+    )
     assert code == 0
     assert "playbook saved" in capsys.readouterr().out
 
     code = replay_main(
-        [mock_url, "--store-root", str(store_root), "--no-ask", "--role", "Engineer", "--company", "Acme"]
+        [
+            mock_url,
+            "--store-root",
+            str(store_root),
+            "--no-ask",
+            "--role",
+            "Engineer",
+            "--company",
+            "Acme",
+            *profile_args,
+        ]
     )
     out = capsys.readouterr().out
     assert code == 0, out
@@ -1134,6 +1147,9 @@ def test_failed_run_does_not_overwrite_a_working_playbook(
     bad_script[3] = json.dumps({"action": "fill_text", "field": "City", "value": "Wrongtown"})  # gate fails
     scripted, _ = _script_client(tmp_path, "failing-run", bad_script)
     monkeypatch.setattr(agent_mod, "LLMClient", lambda meter=None, run_id="": scripted)
-    code = agent_mod.main([mock_url, "--mock", "--record", "--store-root", str(store_root), "--run-id", "failing-run"])
+    code = agent_mod.main(
+        [mock_url, "--mock", "--record", "--store-root", str(store_root), "--run-id", "failing-run"]
+        + ["--profile", str(config.TEST_PROFILE_PATH)]
+    )
     assert code == 1
     assert seeded.read_bytes() == before  # untouched

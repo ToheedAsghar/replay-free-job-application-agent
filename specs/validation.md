@@ -22,7 +22,7 @@ These amendments were required at review and are part of this spec from day one:
   1. **JSON parse** — the response parses as the expected JSON structure (no prose around it, no truncation).
   2. **Action vocabulary** — the action type is one of the allowed actions (e.g. fill text, select option, check/uncheck, upload file, click); anything else is rejected.
   3. **Field existence** — the target field exists and is unambiguous in the current page snapshot (exactly one match).
-  4. **Real-option check** — a dropdown/select value is one of the **actual options present in the DOM** for that field; an upload action names a file that exists on disk.
+  4. **Real-option check** — a dropdown/select value is one of the **actual options present in the DOM** for that field; an upload action names a file that exists on disk and is the resume file named in the profile — no other file, not even one in the same folder (a replayed upload step always uploads that file, whatever the playbook recorded).
 - **Failure mode:** the response is discarded without side effects — it never reaches the page, memory, or playbooks. The failure feeds V4's one-retry ladder with the concrete error (which of the four checks failed, and why).
 
 ### V2 — Post-action verification (read-back)

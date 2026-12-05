@@ -19,10 +19,11 @@ import pytest
 
 import jobagent.replay.executor as executor_module
 from jobagent.browser.session import BrowserSession
-from jobagent.config import load_profile
+from jobagent.config import TEST_PROFILE_PATH, load_profile, profile_fingerprint
 from jobagent.recorder import PlaybookBuilder, PlaybookStore, SelectorStrategy, ats_family
 from jobagent.replay import FreeTextTemplates, ReplayExecutor
 
+TEST_PROFILE_ID = profile_fingerprint(load_profile(TEST_PROFILE_PATH))
 TEST_PRICING = {"gpt-4o-mini": {"input_per_1m": 0.15, "output_per_1m": 0.60}}
 
 PAGE = """<!doctype html><html><body><form>
@@ -78,7 +79,7 @@ def _recorded_playbook(url: str, resume: Path) -> tuple[str, dict]:
         session.goto(url)
         snapshot = session.snapshot()
     family = ats_family(url, snapshot)
-    builder = PlaybookBuilder(family)
+    builder = PlaybookBuilder(family, TEST_PROFILE_ID)
     steps = [
         ("Full name", "fill_text", "Jordan Example", '[id="full_name"]', "css"),
         ("Email", "fill_text", "jordan.example@example.com", '[id="email"]', "css"),
@@ -109,12 +110,15 @@ def store_with_playbook(tmp_path: Path, form_url: str) -> tuple[PlaybookStore, s
 
 
 def _templates() -> FreeTextTemplates:
-    return FreeTextTemplates(load_profile()["templates"])
+    return FreeTextTemplates(load_profile(TEST_PROFILE_PATH)["templates"])
 
 
 def _executor(session: BrowserSession, store: PlaybookStore, **kwargs) -> ReplayExecutor:
     context = {"role": "Software Engineer", "company": "Acme"}
-    return ReplayExecutor(session=session, store=store, templates=_templates(), context=context, **kwargs)
+    profile = load_profile(TEST_PROFILE_PATH)
+    return ReplayExecutor(
+        session=session, store=store, templates=_templates(), profile=profile, context=context, **kwargs
+    )
 
 
 def test_replay_fills_learned_and_template_fields_with_zero_llm(
@@ -212,7 +216,7 @@ def test_replay_unlocatable_field_reports_failed_selector(sessions, tmp_path: Pa
         with BrowserSession(expected_domain="127.0.0.1") as session:
             session.goto(url)
             family = ats_family(url, session.snapshot())
-        builder = PlaybookBuilder(family)
+        builder = PlaybookBuilder(family, TEST_PROFILE_ID)
         builder.record_success(
             field="email",
             action="fill_text",
@@ -258,7 +262,7 @@ def test_replay_label_text_relocate_heals_ambiguous_anchor(sessions, tmp_path: P
         with BrowserSession(expected_domain="127.0.0.1") as session:
             session.goto(url)
             family = ats_family(url, session.snapshot())
-        builder = PlaybookBuilder(family)
+        builder = PlaybookBuilder(family, TEST_PROFILE_ID)
         builder.record_success(
             field="Work email",
             action="fill_text",
@@ -356,7 +360,7 @@ def test_replay_stale_sibling_strategy_fills_matched_entry_not_sibling(sessions,
         with BrowserSession(expected_domain="127.0.0.1") as session:
             session.goto(url)
             family = ats_family(url, session.snapshot())
-        builder = PlaybookBuilder(family)
+        builder = PlaybookBuilder(family, TEST_PROFILE_ID)
         builder.record_success(  # recorded against the sibling — the drift the exit check found
             field="Attach",
             action="upload_file",
@@ -433,7 +437,7 @@ def test_replay_upload_tolerates_transient_input_detach(sessions, tmp_path: Path
         with BrowserSession(expected_domain="127.0.0.1") as session:
             session.goto(url)
             family = ats_family(url, session.snapshot())
-        builder = PlaybookBuilder(family)
+        builder = PlaybookBuilder(family, TEST_PROFILE_ID)
         builder.record_success(
             field="Resume",
             action="upload_file",
@@ -455,7 +459,7 @@ def test_replay_upload_tolerates_transient_input_detach(sessions, tmp_path: Path
 
 
 def test_free_text_templates_render_or_decline() -> None:
-    templates = FreeTextTemplates(load_profile()["templates"])
+    templates = FreeTextTemplates(load_profile(TEST_PROFILE_PATH)["templates"])
     context = {"role": "Engineer", "company": "Acme"}
     # matches and renders with context
     assert "Acme" in str(templates.answer_for("Why do you want to work here?", context))
@@ -483,7 +487,7 @@ def test_replay_name_id_fallback_fills_matched_key_without_overwrite(sessions, t
             session.goto(url)
             snapshot = session.snapshot()
         family = ats_family(url, snapshot)
-        builder = PlaybookBuilder(family)
+        builder = PlaybookBuilder(family, TEST_PROFILE_ID)
         builder.record_success(
             field="email",  # name-keyed in the playbook…
             action="fill_text",
@@ -498,6 +502,7 @@ def test_replay_name_id_fallback_fills_matched_key_without_overwrite(sessions, t
         # a greedy matcher must NOT overwrite the playbook-filled field
         session = sessions(expected_domain="127.0.0.1")
         result = ReplayExecutor(
+            profile=load_profile(TEST_PROFILE_PATH),
             session=session,
             store=store,
             templates=_templates(),
@@ -553,7 +558,7 @@ def test_replay_final_read_back_catches_auto_fill_overwrite(sessions, tmp_path: 
             session.goto(url)
             snapshot = session.snapshot()
         family = ats_family(url, snapshot)
-        builder = PlaybookBuilder(family)
+        builder = PlaybookBuilder(family, TEST_PROFILE_ID)
         # fill first, upload second — the upload wipes Full name on this page
         builder.record_success(
             field="Full name",
@@ -582,7 +587,7 @@ def test_replay_final_read_back_catches_auto_fill_overwrite(sessions, tmp_path: 
 
 
 def test_free_text_templates_decline_blank_context_values() -> None:
-    templates = FreeTextTemplates(load_profile()["templates"])
+    templates = FreeTextTemplates(load_profile(TEST_PROFILE_PATH)["templates"])
     # template renders, but the used value is blank → None, never "I want to join  because…"
     assert templates.answer_for("Why do you want to work here?", {"company": ""}) is None
     assert templates.answer_for("Why this role?", {"role": " "}) is None
@@ -611,7 +616,7 @@ def test_replay_falls_through_for_select_and_radio_via_matcher(sessions, tmp_pat
             family = ats_family(url, session.snapshot())
         # empty playbook for this family: everything must come from the matcher
         store = PlaybookStore(root=tmp_path / "store")
-        store.save(PlaybookBuilder(family).build())
+        store.save(PlaybookBuilder(family, TEST_PROFILE_ID).build())
 
         session = sessions(expected_domain="127.0.0.1")
         result = _executor(session, store, matcher=lambda q: "Yes").run(url)
@@ -640,7 +645,7 @@ def test_replay_checkbox_unrecognized_answer_fails_not_unchecks(sessions, tmp_pa
             session.goto(url)
             family = ats_family(url, session.snapshot())
         store = PlaybookStore(root=tmp_path / "store")
-        store.save(PlaybookBuilder(family).build())
+        store.save(PlaybookBuilder(family, TEST_PROFILE_ID).build())
 
         session = sessions(expected_domain="127.0.0.1")
         result = _executor(session, store, matcher=lambda q: "Prefer not to say").run(url)
@@ -658,7 +663,7 @@ def test_replay_ask_messages_include_feedback_and_exclude_sensitive() -> None:
     """V4 retry feedback reaches the prompt; V6 sensitive answers never do (V6)."""
     from jobagent.replay.__main__ import _ask_messages
 
-    profile = load_profile()
+    profile = load_profile(TEST_PROFILE_PATH)
     plain = _ask_messages("Describe your greatest failure", profile)[0]["content"]
     assert "Describe your greatest failure" in plain
     assert "Previous attempt failed" not in plain
@@ -677,6 +682,13 @@ def test_replay_ask_messages_include_feedback_and_exclude_sensitive() -> None:
             assert value not in content
 
 
+def _profile_beside(folder: Path) -> Path:
+    """The test profile copied next to a tmp resume, so replay may upload that file."""
+    path = folder / "profile.json"
+    path.write_text(TEST_PROFILE_PATH.read_text(encoding="utf-8"), encoding="utf-8")
+    return path
+
+
 def test_replay_runner_twice_and_identical(tmp_path: Path, form_url: str, capsys) -> None:
     """python -m jobagent.replay: two runs, 0 meter rows, IDENTICAL logs."""
     from jobagent.replay.__main__ import main as replay_main
@@ -692,10 +704,12 @@ def test_replay_runner_twice_and_identical(tmp_path: Path, form_url: str, capsys
         question="What is your favorite color?",
         raw='{"action": "fill_text", "field": "What is your favorite color?", "value": "Blue"}',
         fields=["What is your favorite color?"],
+        profile_id=TEST_PROFILE_ID,
     )
 
     code = replay_main(
         [form_url, "--store-root", str(store_root), "--no-ask", "--role", "Engineer", "--company", "Acme"]
+        + ["--profile", str(_profile_beside(tmp_path))]
     )
     assert code == 0
     out = capsys.readouterr().out
@@ -775,6 +789,7 @@ def test_replay_runner_family_flag_passes_the_override(tmp_path: Path, form_url:
         question="What is your favorite color?",
         raw='{"action": "fill_text", "field": "What is your favorite color?", "value": "Blue"}',
         fields=["What is your favorite color?"],
+        profile_id=TEST_PROFILE_ID,
     )
 
     code = replay_main(
@@ -789,6 +804,8 @@ def test_replay_runner_family_flag_passes_the_override(tmp_path: Path, form_url:
             "Engineer",
             "--company",
             "Acme",
+            "--profile",
+            str(_profile_beside(tmp_path)),
         ]
     )
     assert code == 0
@@ -866,7 +883,11 @@ def test_learned_playbook_transfers_across_companies(tmp_path: Path, sessions) -
     client = scripted(script)
     with BrowserSession(expected_domain="127.0.0.1", allow_submit=False) as session:
         agent = BaselineA(
-            client=client, session=session, profile=load_profile(), run_id="learn-transfer", builder=builder
+            client=client,
+            session=session,
+            profile=load_profile(TEST_PROFILE_PATH),
+            run_id="learn-transfer",
+            builder=builder,
         )
         gate = agent.run(url_a)
     assert gate.ok, gate.failed_checks

@@ -36,7 +36,7 @@ def _playbook_from_dict(data: dict[str, Any]) -> Playbook:
         )
         for step in data["steps"]
     ]
-    return Playbook(ats_family=data["ats_family"], steps=steps)
+    return Playbook(ats_family=data["ats_family"], steps=steps, profile_id=data.get("profile_id", ""))
 
 
 class PlaybookStore:
@@ -54,7 +54,7 @@ class PlaybookStore:
         return self.root / "memory"
 
     def _playbook_path(self, ats_family: str) -> Path:
-        """Resolve a family filename that cannot escape playbooks_dir (cf. V1's upload dir)."""
+        """Resolve a family filename that cannot escape playbooks_dir (cf. V1's upload check)."""
         if not _SAFE_FAMILY.match(ats_family or ""):
             raise ValueError(f"invalid ats_family {ats_family!r}: expected a plain name without path separators")
         path = (self.playbooks_dir / f"{ats_family}.json").resolve()
@@ -84,6 +84,7 @@ class PlaybookStore:
         raw: str,
         fields: Sequence[str],
         options: dict[str, Sequence[str]] | None = None,
+        profile_id: str = "",
     ) -> Path:
         """V5: run V1 first, then require a real value — nothing invalid is ever written."""
         action = validate_ai_output(raw, fields=list(fields), options=options)
@@ -92,7 +93,7 @@ class PlaybookStore:
             raise ValidationError(
                 "V5", f"refusing to persist answer for {question!r}: action {action.get('action')!r} carries no value"
             )
-        path = self.memory_dir / "answers.json"
+        path = self._answers_path(profile_id)
         path.parent.mkdir(parents=True, exist_ok=True)
         answers: dict[str, str] = {}
         if path.exists():
@@ -101,8 +102,12 @@ class PlaybookStore:
         path.write_text(json.dumps(answers, indent=2) + "\n", encoding="utf-8")
         return path
 
-    def load_answers(self) -> dict[str, str]:
-        path = self.memory_dir / "answers.json"
+    def _answers_path(self, profile_id: str) -> Path:
+        """One answers file per profile: an answer given for one person is never another's."""
+        return self.memory_dir / (f"answers-{profile_id[:16]}.json" if profile_id else "answers.json")
+
+    def load_answers(self, profile_id: str = "") -> dict[str, str]:
+        path = self._answers_path(profile_id)
         if not path.exists():
             return {}
         return json.loads(path.read_text(encoding="utf-8"))

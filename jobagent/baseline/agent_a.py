@@ -17,6 +17,7 @@ import argparse
 import json
 import logging
 import re
+from collections.abc import Collection
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -31,7 +32,14 @@ from jobagent.browser.dom import radio_label as _radio_label
 from jobagent.browser.dom import read_field
 from jobagent.browser.dom import resolve_radio_value as _resolve_radio_value
 from jobagent.browser.session import SUBMIT_LIKE, BrowserSession, SubmitBlockedError
-from jobagent.config import REPO_ROOT, load_profile
+from jobagent.config import (
+    ProfileError,
+    hide_local_paths,
+    llm_profile,
+    load_profile,
+    profile_fingerprint,
+    profile_resume,
+)
 from jobagent.llm.client import LLMClient
 from jobagent.llm.meter import Meter
 from jobagent.recorder import PlaybookBuilder, PlaybookStore, ats_family, ranked_strategies
@@ -273,7 +281,7 @@ class BaselineA:
         model: str = "gpt-4o-mini",
         run_id: str | None = None,
         max_steps: int = 30,
-        upload_dir: Path | None = None,
+        allowed_uploads: Collection[Path] | None = None,
         limits: RunLimits | None = None,
         builder: PlaybookBuilder | None = None,
     ) -> None:
@@ -283,7 +291,10 @@ class BaselineA:
         self.model = model
         self.run_id = run_id or uuid4().hex[:12]
         self.max_steps = max_steps
-        self.upload_dir = upload_dir if upload_dir is not None else (REPO_ROOT / "test_data")
+        self.resume = profile_resume(profile)
+        if allowed_uploads is None:
+            allowed_uploads = [self.resume] if self.resume is not None else []
+        self.allowed_uploads = list(allowed_uploads)
         self.limits = limits or RunLimits(
             max_tokens_per_run=1_000_000,
             max_usd_per_run=10.0,
@@ -298,7 +309,6 @@ class BaselineA:
     def _messages(self, snapshot: dict, filled: dict[str, str], hint: str, feedback: str | None) -> list[dict]:
         # V6 constraint (active from Phase 1): sensitive answers never reach the LLM —
         # not as profile data, not as questions, not as already-filled values.
-        llm_profile = {k: v for k, v in self.profile.items() if k != "sensitive"}
         visible_filled = {k: v for k, v in filled.items() if _sensitive_key(k) is None}
         system = (
             "You are driving a job application form, one action at a time. "
@@ -308,7 +318,7 @@ class BaselineA:
             '"value": "<answer>"}. '
             "Upload the resume FIRST, then fill the other fields (page auto-fill can overwrite them). "
             "When every required field is filled, use action click on the submit button. "
-            f"Profile: {json.dumps(llm_profile)}"
+            f"Profile: {json.dumps(llm_profile(self.profile))}"
         )
         user = (
             f"Form snapshot: {json.dumps(_llm_visible_snapshot(snapshot))}\n"
@@ -317,6 +327,8 @@ class BaselineA:
         )
         if feedback:
             user += f"\nPrevious attempt failed: {feedback}\nFix it and reply again with one JSON object."
+        # filled values and error feedback can echo the resume's full path
+        user = hide_local_paths(user, self.profile)
         return [{"role": "system", "content": system}, {"role": "user", "content": user}]
 
     # ── DOM helpers ──────────────────────────────────────────────────────
@@ -427,11 +439,16 @@ class BaselineA:
                 parsed["field"] = resolved
                 raw = json.dumps(parsed)
             holder["field"] = parsed["field"]
+            # the prompt names the resume by file name only; code supplies the real path
+            if self.resume is not None and parsed.get("action") == "upload_file":
+                if parsed.get("value") == self.resume.name:
+                    parsed["value"] = str(self.resume)
+                    raw = json.dumps(parsed)
         action = validate_ai_output(
             raw,
             fields=keys,
             options=self._options(index),
-            allowed_upload_dir=self.upload_dir,
+            allowed_uploads=self.allowed_uploads,
         )
         holder["field"] = action.get("field", "")
         if action["action"] == "click":
@@ -596,6 +613,7 @@ class BaselineA:
         if self.builder is not None:
             # snapshot-derived family: matches ReplayExecutor's routing key exactly
             self.builder.ats_family = ats_family(url, last_snapshot)
+            self.builder.profile_id = profile_fingerprint(self.profile)
         index: dict[str, dict[str, Any]] = {}
         skipped = [f for f in last_snapshot.get("fields", []) if _is_custom_dropdown(f)]
         if skipped:
@@ -732,12 +750,16 @@ def main(argv: list[str] | None = None) -> int:
         help="record verified actions into a playbook and save it after the run (learn-once)",
     )
     parser.add_argument("--store-root", default=None, help="playbook/answer store root (default: storage/)")
+    parser.add_argument("--profile", default=None, help="profile JSON (default: ~/.jobagent/profile.json)")
     args = parser.parse_args(argv)
+    try:
+        profile = load_profile(args.profile)
+    except ProfileError as exc:
+        parser.error(str(exc))
 
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     run_id = args.run_id or uuid4().hex[:12]
     client = LLMClient(meter=Meter(), run_id=run_id)
-    profile = load_profile()
     domain = urlparse(args.url).hostname or ""
     builder = PlaybookBuilder(ats_family(args.url)) if args.record else None
     with BrowserSession(expected_domain=domain, allow_submit=args.mock) as session:
@@ -753,7 +775,9 @@ def main(argv: list[str] | None = None) -> int:
             saved = builder.build()
             store = PlaybookStore(root=Path(args.store_root) if args.store_root else None)
             existing = store.load(saved.ats_family)
-            if existing is not None:
+            if existing is not None and existing.profile_id != saved.profile_id:
+                print("replacing a playbook learned with a different or unrecorded profile")
+            elif existing is not None:
                 merged = PlaybookBuilder.from_playbook(existing)  # accumulate across learn runs
                 merged.absorb(saved)
                 saved = merged.build()

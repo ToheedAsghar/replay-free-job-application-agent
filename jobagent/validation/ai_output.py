@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -13,17 +13,24 @@ RULE = "V1"
 ALLOWED_ACTIONS = {"fill_text", "select_option", "check", "uncheck", "upload_file", "click"}
 
 
+def check_upload_allowed(path: str, allowed_uploads: Collection[Path]) -> None:
+    """Raise unless `path` is one of the allowed files (after resolve(), so `..` cannot escape)."""
+    if Path(path).resolve() not in {Path(allowed).resolve() for allowed in allowed_uploads}:
+        names = ", ".join(Path(allowed).name for allowed in allowed_uploads) or "none"
+        raise ValidationError(RULE, f"upload file {path!r} is not the profile's resume (allowed: {names})")
+
+
 def validate_ai_output(
     raw: str,
     *,
     fields: Sequence[str],
     options: Mapping[str, Sequence[str]] | None = None,
-    allowed_upload_dir: Path | None = None,
+    allowed_uploads: Collection[Path] | None = None,
 ) -> dict[str, Any]:
     """Run all four V1 checks; return the parsed action or raise ValidationError (rule="V1").
 
-    When `allowed_upload_dir` is given, upload paths (after resolve(), so `..` cannot
-    escape) must live inside it — callers should pass the profile's asset directory.
+    When `allowed_uploads` is given, an upload path must be one of those files —
+    callers pass the profile's resume.
     """
     try:
         action = json.loads(raw)
@@ -61,10 +68,7 @@ def validate_ai_output(
         path = action.get("value")
         if not isinstance(path, str) or not Path(path).is_file():
             raise ValidationError(RULE, f"upload file missing: {path!r}")
-        if allowed_upload_dir is not None:
-            resolved = Path(path).resolve()
-            boundary = allowed_upload_dir.resolve()
-            if not resolved.is_relative_to(boundary):
-                raise ValidationError(RULE, f"upload file {path!r} is outside the allowed upload directory {boundary}")
+        if allowed_uploads is not None:
+            check_upload_allowed(path, allowed_uploads)
 
     return action

@@ -121,33 +121,34 @@ def test_v1_rejects_fill_text_with_missing_or_null_value() -> None:
         assert "value" in str(excinfo.value).lower()
 
 
-def test_v1_upload_restricted_to_allowed_directory(tmp_path: Path) -> None:
-    allowed = tmp_path / "test_data"
-    allowed.mkdir()
-    resume = allowed / "resume.pdf"
+def test_v1_upload_of_the_allowed_file_is_accepted(tmp_path: Path) -> None:
+    resume = tmp_path / "resume.pdf"
     resume.write_bytes(b"%PDF-1.4")
     raw = f'{{"action": "upload_file", "field": "Resume", "value": "{resume}"}}'
-    assert validate_ai_output(raw, fields=FIELDS, allowed_upload_dir=allowed)["action"] == "upload_file"
+    assert validate_ai_output(raw, fields=FIELDS, allowed_uploads=[resume])["action"] == "upload_file"
 
 
-def test_v1_upload_outside_allowed_directory_is_rejected(tmp_path: Path) -> None:
-    allowed = tmp_path / "test_data"
-    allowed.mkdir()
-    secret = tmp_path / "env-like-file.pdf"  # sits outside the allowed dir
-    secret.write_bytes(b"sk-not-for-upload")
-    raw = f'{{"action": "upload_file", "field": "Resume", "value": "{secret}"}}'
+def test_v1_upload_of_another_file_in_the_same_folder_is_rejected(tmp_path: Path) -> None:
+    """The resume's folder also holds profile.json (sensitive answers) — never uploadable."""
+    resume = tmp_path / "resume.pdf"
+    resume.write_bytes(b"%PDF-1.4")
+    profile = tmp_path / "profile.json"
+    profile.write_text("{}")
+    raw = f'{{"action": "upload_file", "field": "Resume", "value": "{profile}"}}'
     with pytest.raises(ValidationError) as excinfo:
-        validate_ai_output(raw, fields=FIELDS, allowed_upload_dir=allowed)
+        validate_ai_output(raw, fields=FIELDS, allowed_uploads=[resume])
     assert excinfo.value.rule == "V1"
     assert "allowed" in str(excinfo.value).lower()
 
 
-def test_v1_upload_rejects_path_traversal_out_of_allowed_directory(tmp_path: Path) -> None:
-    allowed = tmp_path / "test_data"
-    allowed.mkdir()
+def test_v1_upload_rejects_path_traversal_to_another_file(tmp_path: Path) -> None:
+    folder = tmp_path / "assets"
+    folder.mkdir()
+    resume = folder / "resume.pdf"
+    resume.write_bytes(b"%PDF-1.4")
     outside = tmp_path / "sneaky.pdf"
     outside.write_bytes(b"%PDF-1.4")
-    raw = f'{{"action": "upload_file", "field": "Resume", "value": "{allowed}/../sneaky.pdf"}}'
+    raw = f'{{"action": "upload_file", "field": "Resume", "value": "{folder}/../sneaky.pdf"}}'
     with pytest.raises(ValidationError) as excinfo:
-        validate_ai_output(raw, fields=FIELDS, allowed_upload_dir=allowed)
+        validate_ai_output(raw, fields=FIELDS, allowed_uploads=[resume])
     assert "allowed" in str(excinfo.value).lower()
