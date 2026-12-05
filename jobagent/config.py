@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import re
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -53,10 +55,9 @@ def get_api_key() -> str:
 
 
 def resolve_path(relative: str | Path) -> Path:
-    """Resolve a repo-relative path (e.g. profile.standard.resume_path) against REPO_ROOT.
+    """Resolve a repo-relative path against REPO_ROOT; absolute paths are returned unchanged.
 
-    Absolute paths are returned unchanged. Use this for any path coming from the
-    profile so callers behave the same regardless of their working directory.
+    Not for profile paths: load_profile resolves those against the profile's folder.
     """
     path = Path(relative)
     return path if path.is_absolute() else REPO_ROOT / path
@@ -67,25 +68,28 @@ def load_pricing(path: Path = PRICING_PATH) -> dict:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-class ProfileNotFoundError(FileNotFoundError):
-    """No profile at the expected path."""
+class ProfileError(FileNotFoundError):
+    """The profile, or the resume it names, is not at the expected path."""
 
 
 def load_profile(path: str | Path | None = None) -> dict:
     """Load a profile — the single source of all answers (standard, facts, sensitive, templates).
 
     Defaults to DEFAULT_PROFILE_PATH. A relative standard.resume_path is resolved
-    against the profile file's folder, so callers always get a usable path.
+    (after expanding `~`) against the profile file's folder; a named resume must exist.
     """
     path = Path(path if path is not None else DEFAULT_PROFILE_PATH).expanduser().absolute()
     if not path.is_file():
-        raise ProfileNotFoundError(
+        raise ProfileError(
             f"profile not found: expected {path} (create it, with the resume beside it, or pass --profile PATH)"
         )
     profile = json.loads(path.read_text(encoding="utf-8"))
     standard = profile.get("standard", {})
     if standard.get("resume_path"):
-        standard["resume_path"] = str(path.parent / standard["resume_path"])  # an absolute path wins the join
+        resume = path.parent / Path(standard["resume_path"]).expanduser()  # an absolute path wins the join
+        if not resume.is_file():
+            raise ProfileError(f"resume not found: expected {resume} (standard.resume_path in {path})")
+        standard["resume_path"] = str(resume)
     return profile
 
 
@@ -93,6 +97,16 @@ def profile_resume(profile: dict) -> Path | None:
     """The one file the profile allows to be uploaded, or None when it names none."""
     resume = profile.get("standard", {}).get("resume_path")
     return Path(resume) if resume else None
+
+
+def profile_fingerprint(profile: dict) -> str:
+    """Identify the answers a profile holds, so learned values are never replayed for another one.
+
+    The resume's location is left out: replay always uploads the current profile's resume.
+    """
+    standard = {key: value for key, value in profile.get("standard", {}).items() if key != "resume_path"}
+    canonical = json.dumps({**profile, "standard": standard}, sort_keys=True)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 def llm_profile(profile: dict) -> dict:
@@ -105,11 +119,19 @@ def llm_profile(profile: dict) -> dict:
 
 
 def hide_local_paths(text: str, profile: dict) -> str:
-    """Strip the resume's folder (and the home folder) from prompt text such as error feedback."""
+    """Shorten the full resume path to its file name, and the home folder to `~`, in prompt text."""
     resume = profile_resume(profile)
-    replacements = [(str(resume), resume.name)] if resume is not None else []
-    replacements.append((str(Path.home()), "~"))
-    for path, shown in replacements:
-        for form in (path, json.dumps(path)[1:-1]):  # raw, and as it appears inside JSON
-            text = text.replace(form, shown)
+    if resume is not None:
+        for form in _text_forms(str(resume)):
+            text = text.replace(form, resume.name)
+    home = Path.home()
+    if home != home.parent:  # HOME=/ names nobody, and every path and URL contains it
+        for form in _text_forms(str(home)):
+            # only the folder itself: not the middle of a URL, not /rootfoo for /root
+            text = re.sub(rf"(?<![\w.-]){re.escape(form)}(?![\w-]|\.\w)", "~", text)
     return text
+
+
+def _text_forms(path: str) -> tuple[str, str]:
+    """A path as written raw, and as it appears inside JSON."""
+    return path, json.dumps(path)[1:-1]

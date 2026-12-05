@@ -13,7 +13,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from jobagent.config import TEST_PROFILE_PATH, load_profile
+from jobagent.config import TEST_PROFILE_PATH, load_profile, profile_fingerprint
 from jobagent.matcher import (
     QuestionMatcher,
     QuestionResolver,
@@ -27,6 +27,8 @@ from jobagent.recorder import PlaybookStore
 from jobagent.validation import ValidationError
 
 CANONICAL_PATH = Path(__file__).resolve().parent.parent / "jobagent" / "matcher" / "canonical.json"
+
+TEST_PROFILE_ID = profile_fingerprint(load_profile(TEST_PROFILE_PATH))
 
 
 def _matcher(profile: dict | None = None, canonical: list | None = None) -> QuestionMatcher:
@@ -98,6 +100,7 @@ def test_saved_answer_matches_by_paraphrase_without_ai() -> None:
         question="What is your favorite color?",
         raw='{"action": "fill_text", "field": "What is your favorite color?", "value": "Blue"}',
         fields=["What is your favorite color?"],
+        profile_id=TEST_PROFILE_ID,
     )
     ask = MagicMock()
     resolver = QuestionResolver(matcher=_matcher(), store=store, profile=load_profile(TEST_PROFILE_PATH), ask=ask)
@@ -139,7 +142,7 @@ def test_resolver_new_question_one_metered_call_then_zero_on_rerun(tmp_path: Pat
     second = QuestionResolver(matcher=_matcher(), store=store, profile=load_profile(TEST_PROFILE_PATH), ask=ask2)
     assert second.answer(question) == "A story of growth."
     ask2.assert_not_called()
-    assert store.load_answers() == {question: "A story of growth."}
+    assert store.load_answers(TEST_PROFILE_ID) == {question: "A story of growth."}
 
 
 def test_resolver_invalid_ai_answer_never_saved(tmp_path: Path) -> None:
@@ -149,7 +152,7 @@ def test_resolver_invalid_ai_answer_never_saved(tmp_path: Path) -> None:
     with pytest.raises(ValidationError) as excinfo:
         resolver.answer("Describe your greatest failure")
     assert excinfo.value.rule == "V1"
-    assert store.load_answers() == {}  # V5: storage diff — nothing written
+    assert store.load_answers(TEST_PROFILE_ID) == {}  # V5: storage diff — nothing written
 
 
 def test_resolver_v4_retries_once_with_feedback_then_succeeds(tmp_path: Path) -> None:
@@ -165,7 +168,7 @@ def test_resolver_v4_retries_once_with_feedback_then_succeeds(tmp_path: Path) ->
     assert ask.call_count == 2  # exactly one retry, never more (V4)
     feedback = ask.call_args_list[1].args[1]  # second call carries the error feedback
     assert feedback is not None and "V1" in feedback
-    assert store.load_answers() == {question: "A story."}
+    assert store.load_answers(TEST_PROFILE_ID) == {question: "A story."}
 
 
 def test_resolver_v4_one_retry_then_field_fail(tmp_path: Path) -> None:
@@ -177,7 +180,7 @@ def test_resolver_v4_one_retry_then_field_fail(tmp_path: Path) -> None:
         resolver.answer("Describe your greatest failure")
     assert excinfo.value.rule == "V1"
     assert ask.call_count == 2  # one attempt + exactly one retry
-    assert store.load_answers() == {}
+    assert store.load_answers(TEST_PROFILE_ID) == {}
 
 
 def test_resolver_without_ask_returns_none_for_new_question(tmp_path: Path) -> None:

@@ -32,7 +32,14 @@ from jobagent.browser.dom import radio_label as _radio_label
 from jobagent.browser.dom import read_field
 from jobagent.browser.dom import resolve_radio_value as _resolve_radio_value
 from jobagent.browser.session import SUBMIT_LIKE, BrowserSession, SubmitBlockedError
-from jobagent.config import ProfileNotFoundError, hide_local_paths, llm_profile, load_profile, profile_resume
+from jobagent.config import (
+    ProfileError,
+    hide_local_paths,
+    llm_profile,
+    load_profile,
+    profile_fingerprint,
+    profile_resume,
+)
 from jobagent.llm.client import LLMClient
 from jobagent.llm.meter import Meter
 from jobagent.recorder import PlaybookBuilder, PlaybookStore, ats_family, ranked_strategies
@@ -606,6 +613,7 @@ class BaselineA:
         if self.builder is not None:
             # snapshot-derived family: matches ReplayExecutor's routing key exactly
             self.builder.ats_family = ats_family(url, last_snapshot)
+            self.builder.profile_id = profile_fingerprint(self.profile)
         index: dict[str, dict[str, Any]] = {}
         skipped = [f for f in last_snapshot.get("fields", []) if _is_custom_dropdown(f)]
         if skipped:
@@ -746,7 +754,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         profile = load_profile(args.profile)
-    except ProfileNotFoundError as exc:
+    except ProfileError as exc:
         parser.error(str(exc))
 
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
@@ -767,7 +775,9 @@ def main(argv: list[str] | None = None) -> int:
             saved = builder.build()
             store = PlaybookStore(root=Path(args.store_root) if args.store_root else None)
             existing = store.load(saved.ats_family)
-            if existing is not None:
+            if existing is not None and existing.profile_id != saved.profile_id:
+                print("replacing a playbook learned with a different or unrecorded profile")
+            elif existing is not None:
                 merged = PlaybookBuilder.from_playbook(existing)  # accumulate across learn runs
                 merged.absorb(saved)
                 saved = merged.build()

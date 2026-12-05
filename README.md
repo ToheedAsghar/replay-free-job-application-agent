@@ -33,10 +33,10 @@ cp .env.example .env
 ### Run a Demo
 
 ```bash
-# Scenario 4: broken-flow demo (learn intact form, heal when broken)
+# Scenario 4: broken-flow demo (learn intact form, heal when broken; uses the test profile)
 python demo/scenario4_broken.py
 
-# Or manually replay a learned form
+# Or manually replay a learned form (needs ~/.jobagent/, see Profile data, or --profile PATH)
 python -m jobagent.replay <form-url> --store-root storage/
 ```
 
@@ -224,7 +224,15 @@ Key test files:
 
 ### Profile data
 
-Answers are stored in `test_data/profile.json`:
+Your answers and resume live outside the repo, side by side in `~/.jobagent/` (`profile.json` and `resume.pdf`). To start, copy `test_data/profile.json` there and replace its values with yours:
+
+```bash
+mkdir -p -m 700 ~/.jobagent
+cp test_data/profile.json ~/.jobagent/profile.json
+cp /path/to/your-resume.pdf ~/.jobagent/resume.pdf
+```
+
+Both `agent_a` and `replay` accept `--profile PATH` to use another profile. A relative `resume_path` is resolved against the profile's folder. A playbook replays only with the profile it was learned with: after changing any answer, or switching profiles, learn the form again with `--record` (a paid run). `test_data/` is the test fixture.
 
 ```json
 {

@@ -19,10 +19,11 @@ import pytest
 
 import jobagent.replay.executor as executor_module
 from jobagent.browser.session import BrowserSession
-from jobagent.config import TEST_PROFILE_PATH, load_profile
+from jobagent.config import TEST_PROFILE_PATH, load_profile, profile_fingerprint
 from jobagent.recorder import PlaybookBuilder, PlaybookStore, SelectorStrategy, ats_family
 from jobagent.replay import FreeTextTemplates, ReplayExecutor
 
+TEST_PROFILE_ID = profile_fingerprint(load_profile(TEST_PROFILE_PATH))
 TEST_PRICING = {"gpt-4o-mini": {"input_per_1m": 0.15, "output_per_1m": 0.60}}
 
 PAGE = """<!doctype html><html><body><form>
@@ -78,7 +79,7 @@ def _recorded_playbook(url: str, resume: Path) -> tuple[str, dict]:
         session.goto(url)
         snapshot = session.snapshot()
     family = ats_family(url, snapshot)
-    builder = PlaybookBuilder(family)
+    builder = PlaybookBuilder(family, TEST_PROFILE_ID)
     steps = [
         ("Full name", "fill_text", "Jordan Example", '[id="full_name"]', "css"),
         ("Email", "fill_text", "jordan.example@example.com", '[id="email"]', "css"),
@@ -114,7 +115,10 @@ def _templates() -> FreeTextTemplates:
 
 def _executor(session: BrowserSession, store: PlaybookStore, **kwargs) -> ReplayExecutor:
     context = {"role": "Software Engineer", "company": "Acme"}
-    return ReplayExecutor(session=session, store=store, templates=_templates(), context=context, **kwargs)
+    profile = load_profile(TEST_PROFILE_PATH)
+    return ReplayExecutor(
+        session=session, store=store, templates=_templates(), profile=profile, context=context, **kwargs
+    )
 
 
 def test_replay_fills_learned_and_template_fields_with_zero_llm(
@@ -212,7 +216,7 @@ def test_replay_unlocatable_field_reports_failed_selector(sessions, tmp_path: Pa
         with BrowserSession(expected_domain="127.0.0.1") as session:
             session.goto(url)
             family = ats_family(url, session.snapshot())
-        builder = PlaybookBuilder(family)
+        builder = PlaybookBuilder(family, TEST_PROFILE_ID)
         builder.record_success(
             field="email",
             action="fill_text",
@@ -258,7 +262,7 @@ def test_replay_label_text_relocate_heals_ambiguous_anchor(sessions, tmp_path: P
         with BrowserSession(expected_domain="127.0.0.1") as session:
             session.goto(url)
             family = ats_family(url, session.snapshot())
-        builder = PlaybookBuilder(family)
+        builder = PlaybookBuilder(family, TEST_PROFILE_ID)
         builder.record_success(
             field="Work email",
             action="fill_text",
@@ -356,7 +360,7 @@ def test_replay_stale_sibling_strategy_fills_matched_entry_not_sibling(sessions,
         with BrowserSession(expected_domain="127.0.0.1") as session:
             session.goto(url)
             family = ats_family(url, session.snapshot())
-        builder = PlaybookBuilder(family)
+        builder = PlaybookBuilder(family, TEST_PROFILE_ID)
         builder.record_success(  # recorded against the sibling — the drift the exit check found
             field="Attach",
             action="upload_file",
@@ -433,7 +437,7 @@ def test_replay_upload_tolerates_transient_input_detach(sessions, tmp_path: Path
         with BrowserSession(expected_domain="127.0.0.1") as session:
             session.goto(url)
             family = ats_family(url, session.snapshot())
-        builder = PlaybookBuilder(family)
+        builder = PlaybookBuilder(family, TEST_PROFILE_ID)
         builder.record_success(
             field="Resume",
             action="upload_file",
@@ -483,7 +487,7 @@ def test_replay_name_id_fallback_fills_matched_key_without_overwrite(sessions, t
             session.goto(url)
             snapshot = session.snapshot()
         family = ats_family(url, snapshot)
-        builder = PlaybookBuilder(family)
+        builder = PlaybookBuilder(family, TEST_PROFILE_ID)
         builder.record_success(
             field="email",  # name-keyed in the playbook…
             action="fill_text",
@@ -498,6 +502,7 @@ def test_replay_name_id_fallback_fills_matched_key_without_overwrite(sessions, t
         # a greedy matcher must NOT overwrite the playbook-filled field
         session = sessions(expected_domain="127.0.0.1")
         result = ReplayExecutor(
+            profile=load_profile(TEST_PROFILE_PATH),
             session=session,
             store=store,
             templates=_templates(),
@@ -553,7 +558,7 @@ def test_replay_final_read_back_catches_auto_fill_overwrite(sessions, tmp_path: 
             session.goto(url)
             snapshot = session.snapshot()
         family = ats_family(url, snapshot)
-        builder = PlaybookBuilder(family)
+        builder = PlaybookBuilder(family, TEST_PROFILE_ID)
         # fill first, upload second — the upload wipes Full name on this page
         builder.record_success(
             field="Full name",
@@ -611,7 +616,7 @@ def test_replay_falls_through_for_select_and_radio_via_matcher(sessions, tmp_pat
             family = ats_family(url, session.snapshot())
         # empty playbook for this family: everything must come from the matcher
         store = PlaybookStore(root=tmp_path / "store")
-        store.save(PlaybookBuilder(family).build())
+        store.save(PlaybookBuilder(family, TEST_PROFILE_ID).build())
 
         session = sessions(expected_domain="127.0.0.1")
         result = _executor(session, store, matcher=lambda q: "Yes").run(url)
@@ -640,7 +645,7 @@ def test_replay_checkbox_unrecognized_answer_fails_not_unchecks(sessions, tmp_pa
             session.goto(url)
             family = ats_family(url, session.snapshot())
         store = PlaybookStore(root=tmp_path / "store")
-        store.save(PlaybookBuilder(family).build())
+        store.save(PlaybookBuilder(family, TEST_PROFILE_ID).build())
 
         session = sessions(expected_domain="127.0.0.1")
         result = _executor(session, store, matcher=lambda q: "Prefer not to say").run(url)
@@ -699,6 +704,7 @@ def test_replay_runner_twice_and_identical(tmp_path: Path, form_url: str, capsys
         question="What is your favorite color?",
         raw='{"action": "fill_text", "field": "What is your favorite color?", "value": "Blue"}',
         fields=["What is your favorite color?"],
+        profile_id=TEST_PROFILE_ID,
     )
 
     code = replay_main(
@@ -783,6 +789,7 @@ def test_replay_runner_family_flag_passes_the_override(tmp_path: Path, form_url:
         question="What is your favorite color?",
         raw='{"action": "fill_text", "field": "What is your favorite color?", "value": "Blue"}',
         fields=["What is your favorite color?"],
+        profile_id=TEST_PROFILE_ID,
     )
 
     code = replay_main(

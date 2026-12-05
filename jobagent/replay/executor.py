@@ -18,14 +18,14 @@ is budget-checked and every executed fill is counted (V8) — not just repairs.
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
 
 from jobagent.baseline.agent_a import _field_is_sensitive, _llm_visible_snapshot, _sensitive_key, build_field_index
 from jobagent.browser.dom import esc, kind_for, radio_label, read_field, resolve_radio_value
 from jobagent.browser.session import BrowserSession
+from jobagent.config import profile_fingerprint, profile_resume
 from jobagent.matcher.mapping import forbidden_options_for, map_value_to_option
 from jobagent.matcher.matcher import DEFAULT_THRESHOLD
 from jobagent.matcher.normalize import similarity
@@ -33,7 +33,6 @@ from jobagent.recorder import Playbook, PlaybookStore, Step, ats_family
 from jobagent.recorder.builder import SelectorStrategy, _xpath_literal
 from jobagent.replay.templates import FreeTextTemplates
 from jobagent.validation import ValidationError
-from jobagent.validation.ai_output import check_upload_allowed
 from jobagent.validation.retry import RunGuard, RunLimitExceeded
 from jobagent.validation.verify import verify_readback
 
@@ -123,12 +122,12 @@ class ReplayExecutor:
         session: BrowserSession,
         store: PlaybookStore,
         templates: FreeTextTemplates,
+        profile: dict[str, Any],
         context: Mapping[str, str] | None = None,
         matcher: Callable[[str], str | None] | None = None,
         ask_matcher: Callable[[str], str | None] | None = None,
         repair: Callable[[dict[str, Any]], list[dict[str, str]]] | None = None,
         guard: RunGuard | None = None,
-        allowed_uploads: Collection[Path] | None = None,
     ) -> None:
         self.session = session
         self.store = store
@@ -138,7 +137,8 @@ class ReplayExecutor:
         self.ask_matcher = ask_matcher
         self.repair = repair
         self.guard = guard
-        self.allowed_uploads = allowed_uploads  # None = unrestricted; the runner passes the resume
+        self.profile_id = profile_fingerprint(profile)
+        self.resume = profile_resume(profile)  # the only file replay ever uploads
 
     # ── execution ─────────────────────────────────────────────────────────
 
@@ -194,9 +194,15 @@ class ReplayExecutor:
             page.wait_for_timeout(100)
             waited += 100
 
+    def _value_for(self, step: Step) -> str:
+        """The value to replay: recorded, except uploads, which are always the current resume."""
+        if step.action != "upload_file":
+            return step.value
+        if self.resume is None:
+            raise ValidationError("V1", "the profile names no resume — nothing may be uploaded")
+        return str(self.resume)
+
     def _execute_and_verify(self, field: str, action: str, value: str, entry: dict[str, Any], selector: str) -> None:
-        if action == "upload_file" and self.allowed_uploads is not None:
-            check_upload_allowed(str(value), self.allowed_uploads)  # a playbook may name any file
         if self.guard is not None:
             self.guard.note_action()  # V8: EVERY executed fill counts, not only repaired ones
         page = self.session.page
@@ -613,7 +619,8 @@ class ReplayExecutor:
                 # final re-read) verify the group that was actually checked
                 entry["selector"] = selector
             try:
-                self._execute_and_verify(page_key, step.action, step.value, entry, selector)
+                value = self._value_for(step)
+                self._execute_and_verify(page_key, step.action, value, entry, selector)
             except RunLimitExceeded:
                 raise
             except Exception as exc:  # noqa: BLE001 — reported per field, the run continues
@@ -622,7 +629,7 @@ class ReplayExecutor:
                 failed_keys.add(page_key)
                 continue
             filled.add(page_key)
-            actions.append(ReplayAction(page_key, step.action, step.value, "playbook"))
+            actions.append(ReplayAction(page_key, step.action, value, "playbook"))
             order.setdefault(page_key, next(i for i, candidate in enumerate(playbook.steps) if candidate is step))
             # placed — the step is no longer an unmatched candidate, so it can no
             # longer gate a genuinely new question out of the ask pass
@@ -700,6 +707,13 @@ class ReplayExecutor:
         playbook = self.store.load(family)
         if playbook is None:
             return ReplayResult(family, (), (f"no playbook for ats_family {family!r}",), ())
+        if playbook.profile_id != self.profile_id:
+            # recorded values belong to whoever learned it — fill nothing
+            problem = (
+                f"playbook {family!r} was learned with a different or unrecorded profile — "
+                "learn it again with `python -m jobagent.baseline.agent_a <url> --record`"
+            )
+            return ReplayResult(family, (), (problem,), ())
 
         keys, index = build_field_index(snapshot)
         actions: list[ReplayAction] = []
@@ -752,7 +766,8 @@ class ReplayExecutor:
                         "; recorded strategies were stale" if stale else "",
                     )
             try:
-                self._execute_and_verify(matched_key, step.action, step.value, entry, selector)
+                value = self._value_for(step)
+                self._execute_and_verify(matched_key, step.action, value, entry, selector)
             except RunLimitExceeded:
                 raise  # V8: a run limit stops the whole run, it is not a field failure
             except Exception as exc:  # noqa: BLE001 — reported per field, the run continues
@@ -762,7 +777,7 @@ class ReplayExecutor:
                 continue
             filled.add(matched_key)  # the PAGE's key — see _match_entry
             order.setdefault(matched_key, position)  # first playbook step wins if two steps map to one page key
-            actions.append(ReplayAction(matched_key, step.action, step.value, "playbook"))
+            actions.append(ReplayAction(matched_key, step.action, value, "playbook"))
 
         # remaining required fields — deterministic pass (pass 1): code template
         # (text) → caller's matcher with ask DISABLED. Widened for Task 10:

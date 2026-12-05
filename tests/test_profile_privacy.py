@@ -21,6 +21,7 @@ from jobagent.baseline import agent_a
 from jobagent.browser.session import BrowserSession
 from jobagent.llm.client import LLMClient
 from jobagent.llm.meter import Meter
+from jobagent.matcher import QuestionMatcher, QuestionResolver
 from jobagent.recorder import PlaybookBuilder, PlaybookStore, ats_family
 from jobagent.replay import __main__ as replay_cli
 from jobagent.replay.executor import ReplayExecutor
@@ -125,53 +126,141 @@ def test_baseline_a_refuses_to_upload_the_profile_file(tmp_path: Path, profile_p
     assert not gate.ok
 
 
-def test_replay_runner_refuses_a_recorded_upload_of_another_file(
-    tmp_path: Path, profile_path: Path, url: str, capsys
-) -> None:
+def _upload_playbook(url: str, store_root: Path, recorded: Path, profile: dict) -> PlaybookStore:
     with BrowserSession(expected_domain="127.0.0.1") as session:
         session.goto(url)
         family = ats_family(url, session.snapshot())
-    builder = PlaybookBuilder(family)
+    builder = PlaybookBuilder(family, config.profile_fingerprint(profile))
     builder.record_success(
         field="Resume",
         action="upload_file",
-        value=str(profile_path),
+        value=str(recorded),
         selector='[id="resume"]',
         selector_type="css",
         verified=True,
     )
-    store_root = tmp_path / "store"
-    PlaybookStore(root=store_root).save(builder.build())
+    store = PlaybookStore(root=store_root)
+    store.save(builder.build())
+    return store
 
+
+def test_replay_uploads_the_current_resume_never_the_recorded_file(
+    tmp_path: Path, profile_path: Path, url: str, capsys
+) -> None:
+    """A tampered or stale recorded path (here: profile.json) is never what gets uploaded."""
+    store_root = tmp_path / "store"
+    _upload_playbook(url, store_root, profile_path, config.load_profile(profile_path))
     code = replay_cli.main([url, "--store-root", str(store_root), "--no-ask", "--profile", str(profile_path)])
     out = capsys.readouterr().out
-    assert code == 1
-    assert "not the profile's resume" in out
-    assert "upload_file=" not in out
+    assert code == 0, out
+    assert f"upload_file='{profile_path.parent / 'resume.pdf'}'" in out
+    assert "profile.json" not in out
 
 
-def test_replay_executor_uploads_the_allowed_resume(tmp_path: Path, profile_path: Path, url: str) -> None:
-    profile = config.load_profile(profile_path)
-    resume = Path(profile["standard"]["resume_path"])
+def test_replay_executor_uploads_nothing_when_the_profile_names_no_resume(tmp_path: Path, url: str) -> None:
+    profile = config.load_profile(config.TEST_PROFILE_PATH)
+    del profile["standard"]["resume_path"]
+    store = _upload_playbook(url, tmp_path / "store", config.TEST_PROFILE_PATH, profile)
     with BrowserSession(expected_domain="127.0.0.1") as session:
-        session.goto(url)
-        family = ats_family(url, session.snapshot())
-        builder = PlaybookBuilder(family)
-        builder.record_success(
-            field="Resume",
-            action="upload_file",
-            value=str(resume),
-            selector='[id="resume"]',
-            selector_type="css",
-            verified=True,
-        )
-        store = PlaybookStore(root=tmp_path / "store")
-        store.save(builder.build())
         executor = ReplayExecutor(
-            session=session, store=store, templates=FreeTextTemplates(profile["templates"]), allowed_uploads=[resume]
+            session=session, store=store, templates=FreeTextTemplates(profile["templates"]), profile=profile
         )
         result = executor.run(url)
-    assert result.ok, (result.failed, result.unfilled)
+        assert session.page.input_value("#resume") == ""
+    assert not result.ok
+
+
+def _learn(tmp_path: Path, profile_path: Path, url: str, store_root: Path, monkeypatch) -> int:
+    client, _ = _client(tmp_path, [_upload("resume.pdf"), SUBMIT])
+    monkeypatch.setattr(agent_a, "LLMClient", lambda meter=None, run_id="": client)
+    return agent_a.main([url, "--record", "--store-root", str(store_root), "--profile", str(profile_path)])
+
+
+def _other_profile(profile_path: Path) -> Path:
+    data = json.loads(profile_path.read_text())
+    data["standard"]["full_name"] = "Alex Other"
+    folder = profile_path.parent.parent / "alex"
+    folder.mkdir()
+    (folder / "resume.pdf").write_bytes(b"%PDF-1.4 alex")
+    (folder / "profile.json").write_text(json.dumps(data))
+    return folder / "profile.json"
+
+
+def test_replay_refuses_a_playbook_learned_with_another_profile(
+    tmp_path: Path, profile_path: Path, url: str, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    """Learn with profile A, replay with profile B: nothing of A's reaches the form."""
+    store_root = tmp_path / "store"
+    assert _learn(tmp_path, profile_path, url, store_root, monkeypatch) == 0
+    capsys.readouterr()
+    other = _other_profile(profile_path)
+    code = replay_cli.main([url, "--store-root", str(store_root), "--no-ask", "--profile", str(other)])
+    out = capsys.readouterr().out
+    assert code == 1
+    assert "different or unrecorded profile" in out
+    assert "[playbook]" not in out
+
+
+def test_replay_refuses_a_playbook_with_no_recorded_profile(
+    tmp_path: Path, profile_path: Path, url: str, capsys
+) -> None:
+    store_root = tmp_path / "store"
+    store = _upload_playbook(url, store_root, profile_path, config.load_profile(profile_path))
+    saved = next(store.playbooks_dir.glob("*.json"))
+    data = json.loads(saved.read_text())
+    del data["profile_id"]  # a playbook written before profiles were recorded
+    saved.write_text(json.dumps(data))
+    code = replay_cli.main([url, "--store-root", str(store_root), "--no-ask", "--profile", str(profile_path)])
+    assert code == 1
+    assert "different or unrecorded profile" in capsys.readouterr().out
+
+
+def test_replay_survives_a_renamed_resume(
+    tmp_path: Path, profile_path: Path, url: str, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    store_root = tmp_path / "store"
+    assert _learn(tmp_path, profile_path, url, store_root, monkeypatch) == 0
+    (profile_path.parent / "resume.pdf").rename(profile_path.parent / "cv.pdf")
+    profile_path.write_text(profile_path.read_text().replace('"resume.pdf"', '"cv.pdf"'))
+    capsys.readouterr()
+    code = replay_cli.main([url, "--store-root", str(store_root), "--no-ask", "--profile", str(profile_path)])
+    out = capsys.readouterr().out
+    assert code == 0, out
+    assert "cv.pdf" in out
+
+
+def test_relearning_with_another_profile_replaces_the_playbook(
+    tmp_path: Path, profile_path: Path, url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Steps of two profiles are never merged under one fingerprint."""
+    store_root = tmp_path / "store"
+    assert _learn(tmp_path, profile_path, url, store_root, monkeypatch) == 0
+    saved = next((store_root / "playbooks").glob("*.json"))
+    data = json.loads(saved.read_text())
+    data["steps"].append({**data["steps"][0], "field": "Left over from A"})
+    saved.write_text(json.dumps(data))
+    other = _other_profile(profile_path)
+    assert _learn(tmp_path, other, url, store_root, monkeypatch) == 0
+    relearned = json.loads(saved.read_text())
+    assert relearned["profile_id"] == config.profile_fingerprint(config.load_profile(other))
+    assert [step["field"] for step in relearned["steps"]] == ["Resume"]
+
+
+def test_saved_answers_do_not_cross_profiles(tmp_path: Path) -> None:
+    profile = config.load_profile(config.TEST_PROFILE_PATH)
+    other = {**profile, "standard": {**profile["standard"], "full_name": "Alex Other"}}
+    store = PlaybookStore(root=tmp_path / "store")
+    question = "What is your favorite color?"
+
+    def ask(asked: str, feedback: str | None = None) -> str:
+        return json.dumps({"action": "fill_text", "field": asked, "value": "Blue"})
+
+    def resolver(who: dict, ask_fn=None) -> QuestionResolver:
+        return QuestionResolver(matcher=QuestionMatcher(profile=who), store=store, profile=who, ask=ask_fn)
+
+    assert resolver(profile, ask).answer(question) == "Blue"
+    assert resolver(profile).answer(question) == "Blue"
+    assert resolver(other).answer(question) is None
 
 
 def test_agent_a_cli_records_the_upload_from_the_profile_folder(

@@ -24,7 +24,7 @@ from urllib.parse import urlparse
 from uuid import uuid4
 
 from jobagent.browser.session import BrowserSession
-from jobagent.config import ProfileNotFoundError, hide_local_paths, llm_profile, load_profile, profile_resume
+from jobagent.config import ProfileError, hide_local_paths, llm_profile, load_profile
 from jobagent.healing import make_repair
 from jobagent.llm.client import LLMClient
 from jobagent.llm.meter import Meter
@@ -85,9 +85,8 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         profile = load_profile(args.profile)
-    except ProfileNotFoundError as exc:
+    except ProfileError as exc:
         parser.error(str(exc))
-    resume = profile_resume(profile)
     store = PlaybookStore(root=Path(args.store_root) if args.store_root else None)
     templates = FreeTextTemplates(profile["templates"])
     context = {"role": args.role, "company": args.company}
@@ -118,8 +117,8 @@ def main(argv: list[str] | None = None) -> int:
                 session=session,
                 store=store,
                 templates=templates,
+                profile=profile,
                 context=context,
-                allowed_uploads=[resume] if resume is not None else [],
                 matcher=resolver.answer,
                 ask_matcher=ask_resolver.answer if ask_resolver else None,
                 repair=make_repair(run_id=run_id, meter=meter),

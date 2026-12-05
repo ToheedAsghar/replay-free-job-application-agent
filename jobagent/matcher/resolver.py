@@ -15,6 +15,7 @@ from collections.abc import Callable, Mapping
 from typing import Any
 
 from jobagent.baseline.agent_a import _sensitive_key
+from jobagent.config import profile_fingerprint
 from jobagent.matcher.matcher import QuestionMatcher
 from jobagent.recorder import PlaybookStore
 from jobagent.replay.templates import FreeTextTemplates
@@ -37,6 +38,7 @@ class QuestionResolver:
         self.matcher = matcher
         self.store = store
         self.profile = profile
+        self.profile_id = profile_fingerprint(profile)
         # ask(question, feedback) must return fill_text-shaped JSON (validated by V1,
         # persisted by V5); it is the metered call for truly new questions, retried
         # at most once by V4 with the concrete error appended as feedback
@@ -52,7 +54,7 @@ class QuestionResolver:
             values = self.profile.get("sensitive", {})
             return str(values[sensitive_key]) if sensitive_key in values else None
 
-        result = self.matcher.match(question, saved=self.store.load_answers())
+        result = self.matcher.match(question, saved=self.store.load_answers(self.profile_id))
         if result is not None:
             if result.answer is not None:  # saved answer
                 return result.answer
@@ -82,11 +84,11 @@ class QuestionResolver:
         def attempt(feedback: str | None) -> str:
             try:
                 raw = self.ask(question, feedback)
-                self.store.save_answer(question=question, raw=raw, fields=[question])
+                self.store.save_answer(question=question, raw=raw, fields=[question], profile_id=self.profile_id)
             except Exception as exc:  # noqa: BLE001 — captured so V4 can re-raise it verbatim
                 last_error.append(exc)
                 raise
-            return str(self.store.load_answers()[question])
+            return str(self.store.load_answers(self.profile_id)[question])
 
         outcome = run_with_one_retry(attempt, field=question)
         if not outcome.ok:
