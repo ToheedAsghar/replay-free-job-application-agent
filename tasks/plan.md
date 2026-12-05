@@ -208,6 +208,44 @@ Context: `docs/plan.md` Phase 3 + Demo scenario 4. **Already delivered in Phase 
 **Checkpoint E — Phase 3 exit check (user present):**
 - [ ] A broken page heals, and the next run costs **zero tokens** — measured meter-row deltas from `storage/runs/tokens.jsonl`; result logged in `PHASES.md`; user approves → Phase 4 starts
 
+## Phase 3b — One-command apply (added after Checkpoint E planning)
+
+Context: the user should only paste a job URL. The command decides by itself whether to learn or replay. Starts after Checkpoint E (Tasks 12–14 stay as planned). Decisions taken: (1) profile and resume live in a user folder, not the repo; (2) an unknown ATS family is learned automatically, with the expected cost printed first; (3) a failed replay is reported and stops — no automatic re-learn; `--relearn` opts in. `agent_a` and `replay` stay as the underlying modules. One branch + one PR per task; TDD; `make lint` + `make test` in every PR description.
+
+- [ ] **Task 15: `profile-and-resume-location`** — profile and resume move out of the repo into `~/.jobagent/` (`profile.json` + `resume.pdf` side by side). `load_profile()` takes an optional path; default `~/.jobagent/profile.json`; `--profile PATH` overrides it. `resume_path` in the profile is resolved relative to the profile file's folder. `test_data/` stays as the test fixture; tests pass their path explicitly.
+  - *Acceptance criteria:*
+    - [ ] default path resolves to `~/.jobagent/profile.json`; a missing file gives one clear error naming the expected path
+    - [ ] a relative `resume_path` resolves against the profile's folder; an absolute one is used as-is
+    - [ ] existing tests still pass unchanged against `test_data/`
+  - *Verification:* `pytest tests/test_config.py` (new cases) + full `make lint` + `make test`
+  - *Dependencies:* none (can run before Task 12 if preferred)
+  - *Files:* `jobagent/config.py`, tests
+  - *Scope:* S
+
+- [ ] **Task 16: `add-apply-command`** — one entry point: `python -m jobagent.apply <url>`. Flow: (1) identify the ATS family from the URL and page (existing fingerprint); (2) playbook exists → replay; (3) no playbook → print the expected learn cost (from the Phase 2 measured learn leg), learn fill-only, then replay; (4) replay fails → print the failed fields and stop; `--relearn` re-learns once explicitly. Role and company come from the page title and URL host; `--role` / `--company` override them. Real domains stay fill-only (Submit blocked, as today).
+  - *Acceptance criteria:*
+    - [ ] known family → zero learn calls; the run shows `replay` only
+    - [ ] unknown family → learn runs once, playbook saved, replay follows; the expected cost is printed before any call
+    - [ ] a failed replay does **not** trigger a learn; `--relearn` does, exactly once
+    - [ ] role/company are derived when not given; overrides win
+    - [ ] mock path still works (`--mock` on localhost, POST received)
+  - *Verification:* `pytest tests/test_apply.py` with the SDK mocked (no network); one local mock run; full `make lint` + `make test`
+  - *Dependencies:* Task 15 (profile path), Checkpoint E (replay ladder finished)
+  - *Files:* `jobagent/apply.py` (new), `jobagent/__main__`-style entry, tests
+  - *Scope:* M
+
+- [ ] **Task 17: `document-apply-command`** — README is currently empty (0 lines). Write it: setup, where the profile goes, the one command, what it costs, the fill-only limit, and the custom-dropdown known limit (`docs/edge-cases.md` #1).
+  - *Acceptance criteria:*
+    - [ ] a new user can follow the README from clone to a first run without reading code
+    - [ ] every command in the README was run once and its output matches the README
+  - *Verification:* run each README command; note any mismatch in the PR
+  - *Dependencies:* Tasks 15–16
+  - *Files:* `README.md`
+  - *Scope:* S
+
+**Checkpoint F — one-command exit check (user present):**
+- [ ] A fresh profile in `~/.jobagent/` plus one URL: a first run on an unknown family learns and fills; a second run on the same family makes zero learn calls; measured numbers logged in `PHASES.md`; user approves
+
 ## Beyond Phase 3 (not in this plan)
 
 Phase 4 (Baseline B, three-way metrics table, research-doc measured numbers + finish, README, Dockerfile smoke run, demo video, deliverable packaging) follows `docs/plan.md` — re-plan at Checkpoint E. Cut order if behind: Baseline B → mock extras; **never cut**: validation layer, real-form replay.
