@@ -123,6 +123,45 @@ def test_break_is_deterministic_and_reproduces_committed_outputs() -> None:
         assert derived != original, f"{mode} break changed nothing"
 
 
+# ── review fixes: uppercase attrs, placeholder keys, label stack, suffix placement ──
+
+
+def test_break_rewrites_uppercase_attributes_and_placeholders() -> None:
+    # HTMLParser lowercases attribute names but the raw source may not (ID=) —
+    # matching must be case-insensitive or every rewrite silently skips
+    source = (
+        '<form><LABEL FOR="q1" ID="lab1">Q?</LABEL><INPUT ID="q1" NAME="q1" PLACEHOLDER="Type here" TYPE="text"></form>'
+    )
+    soft = break_mod.derive(source, "soft")
+    assert 'ID="bp_' in soft and 'NAME="bp_' in soft, "uppercase id/name were not renamed"
+    assert 'FOR="bp_' in soft, "uppercase for= was not rewired"
+    assert 'ID="q1"' not in soft and 'NAME="q1"' not in soft
+    assert 'ID="lab1"' in soft, "non-control ids stay untouched (scope)"
+    # placeholder is labelFor's last arm — a placeholder-only field's key must
+    # change in hard mode too, or it would silently keep matching its old step
+    hard = break_mod.derive(source, "hard")
+    assert 'PLACEHOLDER="Type here (v2)"' in hard
+    assert ">Q? (v2)<" in hard
+
+
+def test_hard_suffix_lands_on_text_not_the_required_asterisk() -> None:
+    # required-field labels end with <span aria-hidden="true">*</span> — suffixing
+    # that node would read "Full Name * (v2)" / key "…above.* (v2)"
+    source = '<label for="x">Full Name<span aria-hidden="true">*</span></label><input id="x" type="text">'
+    hard = break_mod.derive(source, "hard")
+    assert ">Full Name (v2)<span" in hard
+    assert "* (v2)" not in hard
+
+
+def test_break_label_context_does_not_leak_past_self_closing_labels() -> None:
+    # a <label/> pushes no context; data after it is outside every label and
+    # must never be suffixed (a leaked context would swallow it)
+    source = '<label for="a"/>Stray text<label for="b">Real</label><input id="a" type="text"><input id="b" type="text">'
+    hard = break_mod.derive(source, "hard")
+    assert ">Stray text<" in hard, "text outside any label was rewritten"
+    assert ">Real (v2)<" in hard
+
+
 # ── AC: soft changes only ids/names (+ their references); hard adds labels ──
 
 
@@ -130,13 +169,20 @@ def test_soft_break_changes_only_ids_names_and_references() -> None:
     original = _structure((BROKEN / "original.html").read_text(encoding="utf-8"))
     soft = _structure((BROKEN / "soft.html").read_text(encoding="utf-8"))
     assert len(soft.items) == len(original.items)
-    allowed = {"id", "name", "for", "aria-labelledby", "aria-describedby"}
+    control_tags = {"input", "select", "textarea", "button"}
+    reference_attrs = {"for", "aria-labelledby", "aria-describedby"}
     for (otag, oattrs, otext, _), (stag, sattrs, stext, _) in zip(original.items, soft.items):
         assert stag == otag, "soft break must not add, remove, or reorder elements"
         assert stext == otext, "soft break must not touch any text"
         for name in set(oattrs) | set(sattrs):
-            if oattrs.get(name) != sattrs.get(name):
-                assert name in allowed, f"soft break rewrote unexpected attribute {name!r}"
+            if oattrs.get(name) == sattrs.get(name):
+                continue
+            if name in ("id", "name"):
+                # renaming is scoped to form controls — a div/script id rewrite
+                # would silently widen the break beyond what the AC allows
+                assert otag in control_tags, f"soft break renamed {name!r} on non-control <{otag}>"
+            else:
+                assert name in reference_attrs, f"soft break rewrote unexpected attribute {name!r}"
 
     # every label binding resolves: for-targets present in the original still exist
     # (pre-existing dangling labels — e.g. a JS-created id — stay exactly as they were)
@@ -216,10 +262,15 @@ def test_hard_break_spares_value_texts_and_element_structure() -> None:
         return re.findall(r"<option[^>]*>([^<]*)</option>", src)
 
     assert options(hard_src) == options(original_src)
-    # text rewrites are confined to label/legend subtrees
-    for (otag, _, otext, oinside), (htag, _, htext, hinside) in zip(original.items, hard.items):
+    # text rewrites are confined to label/legend subtrees; id/name renames to
+    # form controls only (same scope regression guard as the soft test)
+    control_tags = {"input", "select", "textarea", "button"}
+    for (otag, oattrs, otext, oinside), (htag, hattrs, htext, hinside) in zip(original.items, hard.items):
         if otext != htext:
             assert oinside and hinside, f"text changed outside a label/legend: {otag} → {htag}: {otext!r} → {htext!r}"
+        for name in ("id", "name"):
+            if oattrs.get(name) != hattrs.get(name):
+                assert otag in control_tags, f"hard break renamed {name!r} on non-control <{otag}>"
     # every original for-binding still resolves (pre-existing dangling ones stay as-is)
     hard_ids = {
         attrs["id"]
@@ -234,17 +285,21 @@ def test_hard_break_spares_value_texts_and_element_structure() -> None:
 
 
 def test_serve_helper_ephemeral_port_and_clean_shutdown() -> None:
-    with serve_mod.serve(BROKEN) as base_url:
-        port = int(base_url.rsplit(":", 1)[1])
-        assert port > 1024, "port must come from the OS, not a hardcoded constant"
-        with urllib.request.urlopen(f"{base_url}/expected_index.json", timeout=5) as response:
+    with serve_mod.serve(BROKEN) as first:
+        with urllib.request.urlopen(f"{first}/expected_index.json", timeout=5) as response:
             payload = json.loads(response.read())
     assert payload["fields"], "served fixture must be readable while the context is active"
 
-    # after the context exits the listener is gone — no leaked server thread
-    try:
-        urllib.request.urlopen(f"{base_url}/expected_index.json", timeout=2)
-    except (urllib.error.URLError, OSError):
+    # a second serve must get a DIFFERENT port — a hardcoded constant would repeat,
+    # while bind(0) hands back whatever the OS has free (proves no fixed port)
+    with serve_mod.serve(BROKEN) as second:
         pass
-    else:
-        raise AssertionError("serve() left its HTTP server running after exit")
+    assert first != second, f"serve() reused a hardcoded port: {first}"
+
+    # after both contexts exit the listeners are gone — no leaked server threads
+    for base_url in (first, second):
+        try:
+            urllib.request.urlopen(f"{base_url}/expected_index.json", timeout=2)
+        except (urllib.error.URLError, OSError):
+            continue
+        raise AssertionError(f"serve() left its HTTP server running after exit: {base_url}")

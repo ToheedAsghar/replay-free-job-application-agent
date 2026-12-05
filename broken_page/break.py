@@ -12,12 +12,14 @@ from it — same input → same bytes, no randomness, no timestamps.
   rewiring, a soft break would unbind its labels and silently degrade into a
   hard/unkeyed break.
 - **hard**: soft, plus the key-source text of labels and legends and the
-  ``aria-label`` of non-radio controls is suffixed — index keys change, so
-  learned steps become label drift and rung (c) repairs them. Radio option
-  labels and ``<option>`` texts are NEVER touched: playbook values store them
-  as portable labels, and renaming them would break value resolution, not
-  locators. Checkbox labels ARE renamed — check/uncheck executes by selector
-  and verifies checked-state, never against label text.
+  ``aria-label``/``placeholder`` of non-radio input/select/textarea controls is
+  suffixed — index keys change, so learned steps become label drift and rung (c)
+  repairs them. Buttons are excluded: their text is the Submit block's target and
+  button keys are not field keys. Radio option labels and ``<option>`` texts are
+  NEVER touched: playbook values store them as portable labels, and renaming them
+  would break value resolution, not locators. Checkbox labels ARE renamed —
+  check/uncheck executes by selector and verifies checked-state, never against
+  label text.
 
 Scope note: ids/names on non-control elements (divs, scripts, anchors) are left
 alone — no agent selector or label binding ever references them, and leaving
@@ -37,7 +39,9 @@ MODES: tuple[Mode, ...] = ("soft", "hard")
 
 _SUFFIX = " (v2)"  # appended to key-source text in hard mode
 _CONTROL_TAGS = frozenset({"input", "select", "textarea", "button"})
-_TEXTAREA_TAGS = frozenset({"input", "select", "textarea"})  # aria-label key source (not button)
+# input/select/textarea whose aria-label/placeholder feed FIELD keys — buttons are
+# excluded (their text is the Submit block's target; button keys are not field keys)
+_FIELD_TAGS = frozenset({"input", "select", "textarea"})
 _ID_REF_ATTRS = ("for", "aria-labelledby", "aria-describedby")
 
 _ATTR_RE = re.compile(r'(\s(?P<name>[A-Za-z_:][-A-Za-z0-9_:.]*)\s*=\s*)(?P<value>"[^"]*"|\'[^\']*\'|[^\s>]+)')
@@ -97,9 +101,11 @@ class _Plan(HTMLParser):
         for match in _ATTR_RE.finditer(source):
             value = match.group("value").strip("\"'")
             if value:
-                if match.group("name") == "id":
+                # raw source case (ID=) vs parser-lowercased names — compare folded
+                attr_name = match.group("name").lower()
+                if attr_name == "id":
                     reserved_ids.add(value)
-                elif match.group("name") == "name":
+                elif attr_name == "name":
                     reserved_names.add(value)
         self._reserved_ids = reserved_ids
         self._reserved_names = reserved_names
@@ -180,22 +186,28 @@ class _Edits(HTMLParser):
                 want["id"] = self._id_map[attr_map["id"]]
             if attr_map.get("name") and attr_map["name"] in self._name_map:
                 want["name"] = self._name_map[attr_map["name"]]
-        if attr_map.get("for") and attr_map["for"] in self._id_map:
-            want["for"] = self._id_map[attr_map["for"]]
-        for ref in ("aria-labelledby", "aria-describedby"):
-            if attr_map.get(ref):
-                rewired = " ".join(self._id_map.get(token, token) for token in attr_map[ref].split())
-                if rewired != attr_map[ref]:
-                    want[ref] = rewired
-        if self._mode == "hard" and tag in _TEXTAREA_TAGS:
+        for ref in _ID_REF_ATTRS:  # for / aria-labelledby / aria-describedby
+            value = attr_map.get(ref)
+            if not value:
+                continue
+            rewired = " ".join(self._id_map.get(token, token) for token in value.split())
+            if rewired != value:
+                want[ref] = rewired
+        if self._mode == "hard" and tag in _FIELD_TAGS:
             field_type = attr_map.get("type", "").lower() if tag == "input" else tag
-            if field_type != "radio" and attr_map.get("aria-label"):
-                want["aria-label"] = attr_map["aria-label"] + _SUFFIX
+            if field_type != "radio":
+                # aria-label wins over label[for] in snapshot labelFor; placeholder is
+                # its last arm — both are key sources, so both must change in hard mode
+                if attr_map.get("aria-label"):
+                    want["aria-label"] = attr_map["aria-label"] + _SUFFIX
+                if attr_map.get("placeholder"):
+                    want["placeholder"] = attr_map["placeholder"] + _SUFFIX
 
         if not want:
             return
         for match in _ATTR_RE.finditer(tag_text):
-            name = match.group("name")
+            # the parser lowercases attribute names; the raw source may not (ID=)
+            name = match.group("name").lower()
             if name not in want:
                 continue
             value_span = match.span("value")
@@ -214,23 +226,28 @@ class _Edits(HTMLParser):
     # ── parser hooks ───────────────────────────────────────────────────────
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self._on_start(tag, attrs, self_closing=False)
+
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self._on_start(tag, attrs, self_closing=True)
+
+    def _on_start(self, tag: str, attrs: list[tuple[str, str | None]], *, self_closing: bool) -> None:
         tag_start = _absolute(self._line_starts, self.getpos())
         self._attr_edits(tag, attrs, tag_start)
         if self._mode != "hard":
             return
         attr_map = {name: (value or "") for name, value in attrs}
         if tag in ("label", "legend"):
+            if self_closing:
+                return  # <label/> has no content to rename — never push a context that cannot pop
             eligible = True
             target = attr_map.get("for")
             if target and self._control_types.get(target) == "radio":
                 eligible = False  # a radio option label carries the playbook value
-            self._contexts.append({"eligible": eligible, "data": []})
+            self._contexts.append({"tag": tag, "eligible": eligible, "data": []})
         elif tag == "input" and attr_map.get("type", "").lower() == "radio":
             for context in self._contexts:  # wrapping option labels are value text too
                 context["eligible"] = False
-
-    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        self.handle_starttag(tag, attrs)  # void element: no endtag follows
 
     def handle_data(self, data: str) -> None:
         if self._mode != "hard" or not data.strip() or not self._contexts:
@@ -241,13 +258,20 @@ class _Edits(HTMLParser):
         self._contexts[-1]["data"].append((start, start + len(data)))
 
     def handle_endtag(self, tag: str) -> None:
-        if self._mode != "hard" or tag not in ("label", "legend") or not self._contexts:
+        if self._mode != "hard" or tag not in ("label", "legend"):
             return
+        if not self._contexts or self._contexts[-1]["tag"] != tag:
+            return  # unclosed or mismatched nesting — never pop someone else's context
         context = self._contexts.pop()
         if not context["eligible"] or not context["data"]:
             return
-        # suffix the LAST text node so "Full <b>Name</b>" reads "Full <b>Name (v2)</b>"
-        start, end = context["data"][-1]
+        # suffix the LONGEST text node: required-field labels end with a
+        # <span aria-hidden="true">*</span>, and suffixing that would read
+        # "First Name * (v2)" / key "…above.* (v2)" instead of suffixing the text
+        start, end = max(
+            context["data"],
+            key=lambda span: (len(self._source[span[0] : span[1]].strip()), span[0]),
+        )
         self.edits.append((start, end, self._source[start:end] + _SUFFIX))
 
 
