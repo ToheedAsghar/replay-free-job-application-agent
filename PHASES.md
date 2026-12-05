@@ -47,7 +47,7 @@ One branch + one PR per concern, squash merge, user approval before every merge.
 
 - **Start:** 2026-12-03 18:35 PKT (Phase 2 exit check merged in PRs #19/#20; time gate 02:27 PKT was missed — noted in the Phase 2 entry; re-planned at Checkpoint D in `plan-phase-3-tasks`)
 - **Exit check:** measured, **awaiting user approval (Checkpoint E)** — `demo/scenario4_broken.py` (PR #27), one run, every self-asserted check passed. All numbers from `storage/runs/tokens.jsonl`:
-  - **Learn** (fill-only, intact Greenhouse copy): 7 metered calls, 11,867 tokens, $0.001857.
+  - **Learn** (fill-only, intact Greenhouse copy): 7 rows, 11,867 tokens, $0.001857.
   - **Soft break** (ids and names renamed): 0 rows; a rung-(b) heal is logged; `ok` on both attempts.
   - **Hard break** (labels suffixed): exactly 1 `repair` row, 2,801 tokens, $0.008540; 0 `new-question` rows. The playbook is re-keyed `First Name` → `First Name (v2)` and `Attach` → `Attach (v2)`.
   - **Replays 4 and 5** on the healed playbook: 0 rows each, the resume is uploaded into `Attach (v2)`, and both action logs are IDENTICAL (12 actions).
