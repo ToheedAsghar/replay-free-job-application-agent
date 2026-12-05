@@ -857,7 +857,7 @@ class ReplayExecutor:
         if spare_file_field:
             for step in unmatched_steps:
                 if step.action == "upload_file":
-                    failed.append(f"{step.field}: learned upload not placed on any page file field")
+                    failed.append(f"{step.field}: learned upload matched none of the page's empty file fields")
 
         # final V2 re-read of every filled field — catches page-side overwrites
         # (e.g. auto-fill clobbering earlier fields after an upload)
