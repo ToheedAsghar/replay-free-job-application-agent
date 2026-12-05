@@ -609,7 +609,7 @@ class ReplayExecutor:
                 continue
             filled.add(page_key)
             actions.append(ReplayAction(page_key, step.action, step.value, "playbook"))
-            order[page_key] = next(i for i, candidate in enumerate(playbook.steps) if candidate is step)
+            order.setdefault(page_key, next(i for i, candidate in enumerate(playbook.steps) if candidate is step))
             # placed — the step is no longer an unmatched candidate, so it can no
             # longer gate a genuinely new question out of the ask pass
             unmatched_steps[:] = [candidate for candidate in unmatched_steps if candidate is not step]
@@ -678,7 +678,7 @@ class ReplayExecutor:
         `family` pins the routing key instead of fingerprinting the page — the
         broken-flow demo replays a break whose own fingerprint differs from the
         learned one (`ats_family` hashes label-or-name-or-id), so the learned
-        playbook's key is passed explicitly (docs/plan.md demo 4).
+        playbook's key is passed explicitly (docs/plan.md, Demo scenarios, item 4).
         """
         self.session.goto(url)
         snapshot = self.session.snapshot()
@@ -747,7 +747,7 @@ class ReplayExecutor:
                 failed_keys.add(matched_key)  # V2-failed: no longer a T2/ask target
                 continue
             filled.add(matched_key)  # the PAGE's key — see _match_entry
-            order[matched_key] = position
+            order.setdefault(matched_key, position)  # first playbook step wins if two steps map to one page key
             actions.append(ReplayAction(matched_key, step.action, step.value, "playbook"))
 
         # remaining required fields — deterministic pass (pass 1): code template

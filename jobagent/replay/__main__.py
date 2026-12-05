@@ -74,7 +74,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--family",
         default=None,
-        help="pin the ats_family playbook key instead of fingerprinting the page (broken-flow demo)",
+        help="pin the ats_family playbook key instead of fingerprinting the page; the playbook stored under that key "
+        "is applied as-is, without checking that it matches this page",
     )
     parser.add_argument("--no-ask", action="store_true", help="never spend AI calls on new questions")
     parser.add_argument("--role", default="", help="context for free-text templates")
