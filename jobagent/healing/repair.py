@@ -33,7 +33,7 @@ def repair_messages(payload: dict[str, Any]) -> list[dict[str, str]]:
     """
     snapshot = _llm_visible_snapshot(payload["snapshot"])
     steps = [
-        {key: step[key] for key in ("field", "action", "failure") if key in step}
+        {key: step[key] for key in ("field", "action", "failure", "previous_selectors") if key in step}
         for step in payload["steps"]
         if not _sensitive_key(str(step.get("field", "")))
     ]
@@ -44,6 +44,9 @@ def repair_messages(payload: dict[str, Any]) -> list[dict[str, str]]:
         '[{"step_field": "<playbook field>", "page_key": "<page field key>", "selector": "<css or xpath>"}]. '
         "For each playbook step below, map it to the page field it belongs to and give a selector that "
         "resolves to that field's control — exactly one element (for a radio group, the group selector). "
+        "Selectors in previous_selectors already failed on this page; do not repeat them. "
+        "Keys ending in #2, #3 and so on are later fields that share a label with the earlier key, "
+        "numbered in page order. "
         "Only supply locators and key-mapping; never invent actions or values. "
         "Omit steps that do not belong on this form.\n"
         f"Form snapshot: {json.dumps(snapshot)}\n"
