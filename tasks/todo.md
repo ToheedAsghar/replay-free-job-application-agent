@@ -66,4 +66,4 @@ Context: tasks/plan.md · one branch + one PR per task · user approves every me
   - Deps: Tasks 12–13 · Scope: M
 
 ### Phase 3 exit check (user present)
-- [ ] Broken page heals; the next run costs zero tokens — meter-row deltas logged in `PHASES.md`; user approves → Phase 4
+- [x] Broken page heals; the next run costs zero tokens — meter-row deltas logged in `PHASES.md`; user approves → Phase 4

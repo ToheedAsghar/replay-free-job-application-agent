@@ -46,13 +46,14 @@ One branch + one PR per concern, squash merge, user approval before every merge.
 ## Phase 3 — Transfer and heal
 
 - **Start:** 2026-12-03 18:35 PKT (Phase 2 exit check merged in PRs #19/#20; time gate 02:27 PKT was missed — noted in the Phase 2 entry; re-planned at Checkpoint D in `plan-phase-3-tasks`)
-- **Exit check:** measured, **awaiting user approval (Checkpoint E)** — `demo/scenario4_broken.py` (PR #27), one run, every self-asserted check passed. All numbers from `storage/runs/tokens.jsonl`:
+- **Exit check:** measured and **approved by the user on 2026-12-06 (Checkpoint E passed)**, with one open issue noted below — `demo/scenario4_broken.py` (PR #27), one run, every self-asserted check passed. All numbers from `storage/runs/tokens.jsonl`:
   - **Learn** (fill-only, intact Greenhouse copy): 7 rows, 11,867 tokens, $0.001857.
   - **Soft break** (ids and names renamed): 0 rows; a rung-(b) heal is logged; `ok` on both attempts.
   - **Hard break** (labels suffixed): exactly 1 `repair` row, 2,801 tokens, $0.008540; 0 `new-question` rows. The playbook is re-keyed `First Name` → `First Name (v2)` and `Attach` → `Attach (v2)`.
   - **Replays 4 and 5** on the healed playbook: 0 rows each, the resume is uploaded into `Attach (v2)`, and both action logs are IDENTICAL (12 actions).
   - **Total:** 8 rows, 14,668 tokens, $0.010397.
   - **Known limits carried into Phase 4:** the consent checkbox is answered by the AI; custom dropdowns are skipped; drifted optional sensitive fields are not refilled (`docs/edge-cases.md` #12–14).
+  - **Open issue, accepted at approval:** a second full demo run spent 2 `repair` calls on replay 4, where 0 were expected. The cause is not yet explained, so the zero-token replay above rests on the one logged run.
   - Gap found while building the demo, fixed in PR #26: a duplicate-label resume upload that repair could not place reported `ok` and paid for a repair call on every replay. It now fails the run (`docs/edge-cases.md` #12).
 
 ## Phase 4 — Compare and package
