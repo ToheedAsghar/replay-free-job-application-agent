@@ -30,6 +30,9 @@ Last updated: 2026-12-05 (after Task 13 — the broken-page break surface; Phase
 | 9 | Selector matching two elements | known limitation |
 | 10 | Healed target being the wrong field | tested (unit guard) |
 | 11 | Broken-page surface + external-script drift | tested |
+| 12 | Duplicate-label uploads (resume vs cover letter) | tested |
+| 13 | Consent checkbox answered by the AI | known limitation |
+| 14 | Drifted optional sensitive fields not refilled | known limitation |
 
 ## Entries
 
@@ -154,6 +157,38 @@ the plan's cut order if the copy ever misbehaves. `broken_page/serve.py` serves 
 an OS-assigned port (never hardcoded) and stops cleanly —
 `tests/test_break_surface.py::test_serve_helper_ephemeral_port_and_clean_shutdown`.
 
+### 12. Duplicate-label uploads (resume vs cover letter) — tested
+
+On the hard break two optional file inputs share the label `Attach (v2)`; page order decides
+which is which (the resume comes first, the second is keyed `Attach (v2)#2`). A learned upload
+that repair cannot place no longer reports `ok`: while any file field is still empty, the run
+fails with the learned upload named (`jobagent/replay/executor.py`, the unplaced-upload rule).
+The repair payload carries `previous_selectors`, and the prompt explains the `#N` numbering.
+Known caveat: a learned upload with no counterpart on a form that has another empty file field
+also fails the run. Pointers: `tests/test_healing.py::test_duplicate_label_upload_with_empty_repair_fails_run_and_keeps_store`,
+`::test_duplicate_label_upload_repaired_once_then_next_run_is_free`,
+`::test_unplaced_upload_without_spare_file_field_stays_ok`,
+`::test_repair_prompt_carries_previous_selectors_and_page_order_rule`. Measured on the demo's
+hard break: exactly one `repair` row (`demo/scenario4_broken.py`).
+
+### 13. Consent checkbox answered by the AI — known limitation
+
+On the Reddit run the AI answered "Yes" to the demographic-data consent checkbox, and that
+answer was saved for reuse. A consent box is an acknowledgement the user should give, so this
+is wrong. Proposed fix, not built: an explicit consent setting in the profile, set by the user;
+code fills the box from it; the AI never answers it; it is never saved as a general answer; if
+the setting is missing the field is left empty and the run reports `ok: False`. Needs the user
+to agree the setting's name and default.
+
+### 14. Drifted optional sensitive fields not refilled — known limitation
+
+Sensitive fields (V6: EEO, "how did you hear", consent) are filled from the profile and never
+offered to repair. If such a field's label drifts on a later page and the field is optional,
+replay neither refills it nor reports it: `unfilled` counts only required fields, so the run
+still reports `ok`. Only learned file uploads have the honest-failure rule (entry 12). Needs a
+rule that treats an unplaced sensitive field as a failure. The V6 repair guard is pinned by
+`tests/test_healing.py::test_v6_repair_rejects_sensitive_target_and_filters_prompt`.
+
 ## Known limitations (explicit)
 
 Entries **1, 2, 4, 5, 6, 7, 8, 9** are known limitations as of 2026-12-02: custom dropdowns,
@@ -163,6 +198,8 @@ two-element selector matches are not covered yet. Entry **10** (healed wrong tar
 retry (see entry). Entry **3** (resume upload + auto-fill overwrite) is **tested** — unit
 guards plus an e2e recovery test and a passing live exit-check run (see entry). Entry **11**
 (broken-page surface) is **tested** — offline parity, deterministic breaks, and the serve
-helper (see entry). This section
+helper (see entry). Entry **12** (duplicate-label uploads) is **tested**. Entries **13**
+(consent checkbox answered by the AI) and **14** (drifted optional sensitive fields not
+refilled) are known limitations. This section
 must shrink — or each entry must gain a real pointer — as later tasks land; do not upgrade a
 status without a test or mechanism to cite.
