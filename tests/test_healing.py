@@ -1108,3 +1108,52 @@ def test_replay_runner_heals_hard_break_with_single_repair_row(tmp_path: Path, c
         assert healed.step_for("Full name") is None
     finally:
         server.shutdown()
+
+
+# ── action log order: a healed run and the run after its patch log the same actions ──
+
+
+def test_healed_and_post_patch_runs_log_actions_in_the_same_order(sessions, tmp_path: Path) -> None:
+    """The repaired step is first in playbook order, the directly matched step second.
+
+    The healing run matches 'Nickname' directly and repairs 'Full name' (appended last
+    when it runs), yet must report the log in playbook order; the run after the patch
+    matches both directly and must report the same log.
+    """
+    server, url = _serve(tmp_path, HARD_PAGE)
+    try:
+        session = sessions(expected_domain="127.0.0.1")
+        family = _family_of(session, url)
+        store = PlaybookStore(root=tmp_path / "store")
+        builder = _learned_full_name_playbook(family)
+        builder.record_success(
+            field="Nickname",
+            action="fill_text",
+            value="JJ",
+            selector='[id="nick"]',
+            selector_type="css",
+            verified=True,
+        )
+        store.save(builder.build())
+
+        reply = json.dumps([{"step_field": "Full name", "page_key": "Given name", "selector": "#given"}])
+        meter = Meter(path=tmp_path / "tokens.jsonl", pricing=TEST_PRICING)
+        healed = _executor(session, store, repair=make_repair(run_id="order", meter=meter, sdk=_fake_sdk(reply))).run(
+            url
+        )
+        assert healed.ok, (healed.failed, healed.unfilled)
+        assert [row["purpose"] for row in _rows(tmp_path / "tokens.jsonl")] == ["repair"]
+        assert [action.field for action in healed.actions] == ["Given name", "Nickname"]  # playbook order
+
+        repair_calls: list[dict] = []
+
+        def no_repair(payload: dict) -> list[dict]:
+            repair_calls.append(payload)
+            return []
+
+        post_patch = _executor(session, store, repair=no_repair).run(url)
+        assert repair_calls == []  # the patched playbook matches directly — nothing to repair
+        assert post_patch.ok, (post_patch.failed, post_patch.unfilled)
+        assert post_patch.actions == healed.actions
+    finally:
+        server.shutdown()
