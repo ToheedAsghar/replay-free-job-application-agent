@@ -4,7 +4,10 @@ Usage: python -m jobagent.replay <url> [--store-root PATH] [--no-ask] [--role R]
 
 Runs the replay executor twice against the same playbook and prints:
 - each run's action log and result (filled / unfilled / failed)
-- LLM calls spent during replay (near-zero is the point; 0 unless `ask` is used)
+- LLM calls spent during replay (near-zero is the point: 0 without breaks; at
+  most ONE rung-(c) repair call PER ATTEMPT plus `ask` for genuinely new
+  questions — a rejected first repair leaves the playbook unpatched, so the
+  second attempt may legitimately spend its own repair row)
 - REPLAY DETERMINISM: IDENTICAL | DIFFERENT
 
 Replay is fill-only — the hard Submit block keeps real domains untouched.
@@ -21,12 +24,14 @@ from uuid import uuid4
 
 from jobagent.browser.session import BrowserSession
 from jobagent.config import load_profile
+from jobagent.healing import make_repair
 from jobagent.llm.client import LLMClient
 from jobagent.llm.meter import Meter
 from jobagent.matcher import QuestionMatcher, QuestionResolver
 from jobagent.recorder import PlaybookStore
 from jobagent.replay.executor import ReplayExecutor
 from jobagent.replay.templates import FreeTextTemplates
+from jobagent.validation.retry import RunGuard, RunLimits
 
 
 def _ask_messages(question: str, profile: dict, feedback: str | None = None) -> list[dict]:
@@ -83,12 +88,39 @@ def main(argv: list[str] | None = None) -> int:
     results = []
     for attempt in (1, 2):
         matcher = QuestionMatcher(profile=profile)
+        # Ordering rule (rung c): the deterministic pass runs with ask DISABLED so
+        # rung (c) can repair/re-key broken learned fields first; only fields still
+        # unfilled with no compatible playbook candidate reach the ask-enabled
+        # resolver — a renamed learned field is repaired, never re-asked as new.
         resolver = QuestionResolver(
-            matcher=matcher, store=store, profile=profile, ask=ask, templates=templates, context=context
+            matcher=matcher, store=store, profile=profile, ask=None, templates=templates, context=context
+        )
+        ask_resolver = (
+            QuestionResolver(
+                matcher=matcher, store=store, profile=profile, ask=ask, templates=templates, context=context
+            )
+            if ask is not None
+            else None
         )
         with BrowserSession(expected_domain=domain, allow_submit=False) as session:
             executor = ReplayExecutor(
-                session=session, store=store, templates=templates, context=context, matcher=resolver.answer
+                session=session,
+                store=store,
+                templates=templates,
+                context=context,
+                matcher=resolver.answer,
+                ask_matcher=ask_resolver.answer if ask_resolver else None,
+                repair=make_repair(run_id=run_id, meter=meter),
+                guard=RunGuard(
+                    run_id=run_id,
+                    meter=meter,
+                    limits=RunLimits(
+                        max_tokens_per_run=1_000_000,
+                        max_usd_per_run=10.0,
+                        max_actions_per_page=100,
+                        expected_domain=domain,
+                    ),
+                ),
             )
             result = executor.run(args.url)
         results.append(result)
@@ -102,7 +134,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"  ok: {result.ok}")
 
     totals = meter.totals(run_id)
-    print(f"LLM calls during replay: {totals['calls']}")  # 0 unless a new question needed `ask`
+    # 0 clean; ≤1 repair PER ATTEMPT (two attempts share the run_id's meter) + `ask` rows otherwise
+    print(f"LLM calls during replay: {totals['calls']}")
     identical = results[0] == results[1]
     print(f"REPLAY DETERMINISM: {'IDENTICAL' if identical else 'DIFFERENT'}")
     return 0 if identical and all(r.ok for r in results) else 1
