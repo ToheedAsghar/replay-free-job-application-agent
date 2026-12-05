@@ -13,4 +13,8 @@ repos:
     rev: v6.0.0
     hooks:
       - id: trailing-whitespace
+        # broken_page/*.html is captured fixture DATA (a saved copy of a real page
+        # plus break.py's deterministic output) — whitespace fixers must not rewrite it
+        exclude: ^broken_page/.*\.html$
       - id: end-of-file-fixer
+        exclude: ^broken_page/.*\.html$

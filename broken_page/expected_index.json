@@ -1,0 +1,72 @@
+{
+  "source_url": "https://job-boards.greenhouse.io/robinhood/jobs/8008723",
+  "captured_at": "2026-12-05",
+  "note": "Live-captured FIELD index (keys/kinds/required, snapshot order) of the real Greenhouse form; parity-tested offline against original.html. Buttons are out of scope: their snapshot text is innerText/render-state dependent (external CSS hides the intl-tel-input clear button), fields are not.",
+  "fields": [
+    {
+      "key": "First Name",
+      "kind": "text",
+      "required": true
+    },
+    {
+      "key": "Last Name",
+      "kind": "text",
+      "required": true
+    },
+    {
+      "key": "Email",
+      "kind": "text",
+      "required": true
+    },
+    {
+      "key": "Phone",
+      "kind": "text",
+      "required": true
+    },
+    {
+      "key": "Attach",
+      "kind": "file",
+      "required": false
+    },
+    {
+      "key": "Attach#2",
+      "kind": "file",
+      "required": false
+    },
+    {
+      "key": "LinkedIn Profile",
+      "kind": "text",
+      "required": false
+    },
+    {
+      "key": "Website",
+      "kind": "text",
+      "required": false
+    },
+    {
+      "key": "How did you hear about this job?",
+      "kind": "text",
+      "required": false
+    },
+    {
+      "key": "If you answered \"Yes\" to the above question, please provide additional information here:",
+      "kind": "text",
+      "required": false
+    },
+    {
+      "key": "If you answered \"Yes\" to the above question, please provide additional information here:#2",
+      "kind": "text",
+      "required": false
+    },
+    {
+      "key": "By checking this box, I consent to Robinhood collecting, storing, and processing my responses to the demographic data surveys above.*",
+      "kind": "checkbox",
+      "required": true
+    },
+    {
+      "key": "g-recaptcha-response",
+      "kind": "text",
+      "required": false
+    }
+  ]
+}

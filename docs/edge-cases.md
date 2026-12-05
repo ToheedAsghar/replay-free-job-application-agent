@@ -13,7 +13,7 @@ or mechanism. Nothing is marked handled or tested without a real pointer; gaps s
 Table qualifier **(unit guard)** — covered by unit tests of the V2/V4 validation primitives; the
 end-to-end procedure belongs to a later task (entries 3 and 10 say which).
 
-Last updated: 2026-12-02 (after the Phase 1 exit check — all Tasks 1–6 merged).
+Last updated: 2026-12-05 (after Task 13 — the broken-page break surface; Phase 1 exit check was 2026-12-02).
 
 ## Status at a glance
 
@@ -29,6 +29,7 @@ Last updated: 2026-12-02 (after the Phase 1 exit check — all Tasks 1–6 merge
 | 8 | Apply opening a new tab | known limitation |
 | 9 | Selector matching two elements | known limitation |
 | 10 | Healed target being the wrong field | tested (unit guard) |
+| 11 | Broken-page surface + external-script drift | tested |
 
 ## Entries
 
@@ -122,6 +123,37 @@ single-call mechanism for replay failures — no generic retry, not V4
 (`docs/plan.md` "Self-healing ladder"; `specs/validation.md` V4 failure-mode note). The ladder
 itself lands Phase 2; read-back is the guard that exists and is tested now.
 
+### 11. Broken-page surface + external-script drift — tested
+
+**Primary surface** (docs/plan.md Task 13): `broken_page/original.html` is a saved local copy
+of a real Greenhouse form (`job-boards.greenhouse.io/robinhood/jobs/8008723`, captured
+2026-12-05 through the browser session: `page.content()` + the live field snapshot →
+`expected_index.json`). `broken_page/break.py` derives `soft.html` (ids/names renamed, every
+`for`/`aria-labelledby` reference rewired in the same pass so labels never unbind) and
+`hard.html` (+ label/legend/`aria-label` text suffixed, so every index key changes and learned
+steps become rung-(c) repair work; radio option labels and `<option>` texts are never touched —
+playbook values store them as portable labels). Determinism and parity are tested:
+`tests/test_break_surface.py::test_break_is_deterministic_and_reproduces_committed_outputs`,
+`::test_original_field_index_matches_live_capture`, `::test_soft_break_keeps_label_keyed_fields_locatable`,
+`::test_hard_break_changes_every_field_key`.
+
+**External-script dependency (honest):** the copy still references greenhouse CDN stylesheets
+and third-party scripts (recaptcha, Dropbox, Google, LinkedIn). Tests abort every
+non-localhost request, so parity is asserted **offline by construction**. With externals
+enabled the served copy drifts from the static capture — observed: recaptcha injects a
+duplicate `g-recaptcha-response#2` textarea, and external CSS hides the intl-tel-input
+"Clear search" button (its `innerText` fallback changes a **button** key). Field parity
+therefore excludes buttons: button snapshot text is innerText/render-state dependent, field
+keys are label/`aria-label`/`name`/`id` attributes. Two labels (`for="resume_text"`,
+`for="cover_letter_text"`) already dangle on the live page itself (JS-created ids) and are
+preserved as-is, asserted by the structural test.
+
+**Fallback order (documented, NOT built — the primary copy behaves):** (1) Playwright route
+interception rewriting the real page's HTML in flight; (2) mock variant B — both cut-able per
+the plan's cut order if the copy ever misbehaves. `broken_page/serve.py` serves the surface on
+an OS-assigned port (never hardcoded) and stops cleanly —
+`tests/test_break_surface.py::test_serve_helper_ephemeral_port_and_clean_shutdown`.
+
 ## Known limitations (explicit)
 
 Entries **1, 2, 4, 5, 6, 7, 8, 9** are known limitations as of 2026-12-02: custom dropdowns,
@@ -129,6 +161,8 @@ searchable dropdowns, iframes, shadow DOM, conditional fields, captcha, new-tab 
 two-element selector matches are not covered yet. Entry **10** (healed wrong target) is
 **tested (unit guard)** — V2 read-back is the guard; V4 is the separate Phase 1 AI-answer
 retry (see entry). Entry **3** (resume upload + auto-fill overwrite) is **tested** — unit
-guards plus an e2e recovery test and a passing live exit-check run (see entry). This section
+guards plus an e2e recovery test and a passing live exit-check run (see entry). Entry **11**
+(broken-page surface) is **tested** — offline parity, deterministic breaks, and the serve
+helper (see entry). This section
 must shrink — or each entry must gain a real pointer — as later tasks land; do not upgrade a
 status without a test or mechanism to cite.
