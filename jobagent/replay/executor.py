@@ -485,7 +485,14 @@ class ReplayExecutor:
                 continue
             known[step.field] = matched_key
             steps_by_field[step.field] = step
-            steps_payload.append({"field": step.field, "action": step.action, "failure": reason})
+            steps_payload.append(
+                {
+                    "field": step.field,
+                    "action": step.action,
+                    "failure": reason,
+                    "previous_selectors": [strategy.selector for strategy in step.strategies],
+                }
+            )
         # Offered fields: still-unfilled page keys a replacement may target —
         # never keys T1 already claimed this run (matched/locator-failed), never
         # failed keys, never buttons or sensitive keys (V6: never even offered).
@@ -525,6 +532,7 @@ class ReplayExecutor:
                     "field": step.field,
                     "action": step.action,
                     "failure": "label drift: no page field matches this step's field",
+                    "previous_selectors": [strategy.selector for strategy in step.strategies],
                 }
             )
         if not steps_payload:
@@ -839,6 +847,17 @@ class ReplayExecutor:
                 if self._apply_answer(key, entry, answer, "matcher", filled, actions, failed):
                     continue
                 failed_keys.add(key)
+
+        # A learned upload that repair could not place is a failure while a file
+        # field is still empty: an optional field never reaches `unfilled`, so
+        # without this the run would report ok and the playbook would never heal.
+        spare_file_field = any(
+            entry["kind"] == "file" and key not in filled and key not in failed_keys for key, entry in index.items()
+        )
+        if spare_file_field:
+            for step in unmatched_steps:
+                if step.action == "upload_file":
+                    failed.append(f"{step.field}: learned upload not placed on any page file field")
 
         # final V2 re-read of every filled field — catches page-side overwrites
         # (e.g. auto-fill clobbering earlier fields after an upload)
