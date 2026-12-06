@@ -30,6 +30,7 @@ from jobagent.baseline.agent_a import (
     _submit_found,
     build_field_index,
     mock_post_received,
+    model_keys,
 )
 from jobagent.browser.session import SUBMIT_LIKE, BrowserSession, SubmitBlockedError, is_local_host
 from jobagent.config import ProfileError, hide_local_paths, llm_profile, load_profile
@@ -164,12 +165,13 @@ class BaselineB(BaselineA):
         last_snapshot = self.session.snapshot()
         last_url = self.session.page.url
         pages_ok = True  # every page's required fields re-read correct BEFORE its click (V2)
+        failed_fields: dict[str, str] = {}
         try:
             for _ in range(MAX_PAGES):
                 snapshot = last_snapshot
                 keys, index = build_field_index(snapshot)
                 self._fill_sensitive(index, filled)  # V6: by code, never offered to the model
-                llm_keys = [k for k in keys if _sensitive_key(k) is None]
+                llm_keys = model_keys(keys, index)
                 if self.session.page.url != last_url:
                     self.guard.reset_page_actions()
                     last_url = self.session.page.url
@@ -196,15 +198,19 @@ class BaselineB(BaselineA):
                             errors[error.split(":", 1)[0]] = error
                     if not errors:  # a reply with no bad action can still have left a required field out (V2)
                         problems = self._final_problems(index, filled, page_required)
-                        # V6: a sensitive field the code could not fill is never named to the model (pages_ok still counts it)
-                        errors = {k: f"{k}: {p}" for k, p in problems.items() if _sensitive_key(k) is None}
+                        # V6: a sensitive field the code could not fill is never named to the model, nor is a custom
+                        # dropdown (filled by code) — pages_ok still counts both
+                        errors = {k: f"{k}: {p}" for k, p in problems.items() if k in llm_keys}
                     if not errors:
                         break
                     feedback = "; ".join(errors.values())
                 for field, error in errors.items():
                     logger.warning("field-fail (V4): %s", error)
                 # verify against the profile BEFORE a click replaces the page
-                pages_ok = pages_ok and not self._final_problems(index, filled, page_required)
+                page_problems = self._final_problems(index, filled, page_required)
+                if page_problems:
+                    failed_fields.update(page_problems)  # named by the gate
+                pages_ok = pages_ok and not page_problems
                 stop = False
                 advanced = False
                 if not pages_ok:
@@ -234,6 +240,7 @@ class BaselineB(BaselineA):
             submit_found=_submit_found(last_snapshot),
             submit_clicked=submit_clicked,
             post_received=post_received,
+            failed_fields=tuple(failed_fields),
         )
         if not gate.ok:
             logger.warning("success gate failed: %s", ", ".join(gate.failed_checks))

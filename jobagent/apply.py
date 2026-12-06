@@ -130,11 +130,14 @@ def _submit(session: BrowserSession, result: ReplayResult, *, mock: bool) -> Gat
         with session.page.expect_navigation(wait_until="load", timeout=10_000):
             session.click(button["selector"])
         clicked, received = True, mock_post_received(session.page)
+    # the fields replay left empty or could not fill, named by the gate (a failure reads "<field> (via ...): why")
+    failed_fields = [*result.unfilled, *(entry.split(" (via ", 1)[0].split(": ", 1)[0] for entry in result.failed)]
     return success_gate(
         required_fields_correct=result.ok,
         submit_found=button is not None,
         submit_clicked=clicked,
         post_received=received,
+        failed_fields=tuple(dict.fromkeys(failed_fields)),
     )
 
 
@@ -205,7 +208,7 @@ def main(argv: list[str] | None = None) -> int:
             )
             print(f"--- replay (ats_family: {result.ats_family}) ---")
             print_result(result)
-            gate = _submit(session, result, mock=args.mock) if result.ok else None
+            gate = _submit(session, result, mock=args.mock)
     except RunLimitExceeded as exc:
         print(f"run stopped (V8): {exc}")
         if run_id is not None:  # a stopped replay is still a run: it counts as a failure in the metrics
@@ -217,17 +220,16 @@ def main(argv: list[str] | None = None) -> int:
     _manifest_replay(
         args.url,
         run_id,
-        ok=gate is not None and gate.ok,
-        failed=list(gate.failed_checks) if gate is not None else ["required_fields_correct"],
+        ok=gate.ok,
+        failed=list(gate.failed_checks),
         started=replay_started,
         meter=meter,
     )
     totals = meter.totals(run_id)
     tokens = totals["prompt_tokens"] + totals["completion_tokens"]
     print(f"replay LLM calls: {totals['calls']}, tokens: {tokens}, cost ${totals['cost_usd']:.6f}")
-    if gate is not None:
-        print(f"success gate: ok={gate.ok} failed_checks={list(gate.failed_checks)}")
-    if gate is None or not gate.ok:
+    print(f"success gate: ok={gate.ok} failed_checks={list(gate.failed_checks)}")
+    if not gate.ok:
         missing = [name for name, value in context.items() if not value]
         if missing:
             print(

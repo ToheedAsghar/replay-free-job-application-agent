@@ -178,3 +178,27 @@ def test_snapshot_reads_aria_required_and_exposes_role(tmp_path: Path) -> None:
     assert by_id["nick"]["required"] is False
     assert by_id["q1"]["required"] is True
     assert by_id["q1"].get("role") == "combobox"
+
+
+def test_snapshot_marks_a_combobox_that_is_not_rendered_as_hidden(tmp_path: Path) -> None:
+    """Phase 5: the phone widget's country search box is a role=combobox the user never sees."""
+    page_html = """<!doctype html><html><body><form>
+      <label for="state">State</label>
+      <input id="state" role="combobox" aria-required="true" type="text">
+      <div style="display:none"><input id="iti" type="search" role="combobox"></div>
+    </form></body></html>"""
+    (tmp_path / "index.html").write_text(page_html, encoding="utf-8")
+    handler = partial(SimpleHTTPRequestHandler, directory=str(tmp_path))
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    session = BrowserSession(expected_domain="127.0.0.1")
+    session.start()
+    try:
+        session.goto(f"http://127.0.0.1:{server.server_address[1]}/index.html")
+        snap = session.snapshot()
+    finally:
+        session.close()
+        server.shutdown()
+    by_id = {f["id"]: f for f in snap["fields"]}
+    assert by_id["iti"].get("hidden") is True
+    assert "hidden" not in by_id["state"]

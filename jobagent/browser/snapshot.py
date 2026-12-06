@@ -40,6 +40,8 @@ _SNAPSHOT_JS = """() => {
     };
     const role = el.getAttribute('role');
     if (role) field.role = role;  // role="combobox" identifies custom dropdowns
+    // a combobox the user cannot see (the phone widget's country search) is not a form question
+    if (role === 'combobox' && !el.getClientRects().length) field.hidden = true;
     if (el.tagName.toLowerCase() === 'select') {
       field.options = Array.from(el.options).map(o => o.textContent.trim());
     }

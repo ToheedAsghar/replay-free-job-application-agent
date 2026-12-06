@@ -6,6 +6,7 @@ Rule text: specs/validation.md (V2, V3).
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
@@ -88,16 +89,20 @@ def success_gate(
     submit_found: bool,
     submit_clicked: bool,
     post_received: bool | None = None,
+    failed_fields: Sequence[str] = (),
 ) -> GateResult:
     """The ONE shared success gate (all agents call it); logs which check failed.
 
     `post_received=None` (default) is the real-domain branch: Submit must NOT be clicked.
     `post_received` set (mock full-submit path) replaces that rule with the received rule —
     `post_received` is the mock success signal (a received POST implies Submit was clicked).
+    `failed_fields` names the required fields left wrong or empty (`field:<label>`, right after
+    `required_fields_correct`), so a field no agent could fill — a custom dropdown — is never hidden.
     """
     failed: list[str] = []
     if not required_fields_correct:
         failed.append("required_fields_correct")
+        failed.extend(f"field:{name}" for name in failed_fields)
     if not submit_found:
         failed.append("submit_found")
     if post_received is None:

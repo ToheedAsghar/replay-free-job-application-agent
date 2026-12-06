@@ -171,7 +171,20 @@ def build_field_index(snapshot: dict) -> tuple[list[str], dict[str, dict[str, An
     index: dict[str, dict[str, Any]] = {}
     for field in snapshot.get("fields", []):
         if _is_custom_dropdown(field):
-            continue  # custom dropdowns can't be driven yet — edge-cases.md #1 (logged once in run())
+            # a custom dropdown stays in the index so a required one counts (edge-cases.md #1);
+            # one the user cannot see (the phone widget's country search) is not a question
+            selector = _selector_for(field)
+            key = _unique(field.get("label") or field.get("name") or field.get("id") or "", index)
+            if field.get("hidden") or not selector or not key:
+                continue
+            index[key] = {
+                "kind": "combobox",
+                "required": bool(field.get("required")),
+                "selector": selector,
+                "name": str(field.get("name") or ""),
+                "id": str(field.get("id") or ""),
+            }
+            continue
         ftype = field.get("type", "")
         if ftype == "radio":
             name = field.get("name") or field.get("id")
@@ -259,9 +272,19 @@ def _submit_found(snapshot: dict) -> bool:
     return any(SUBMIT_LIKE.search(b.get("text", "")) for b in snapshot.get("buttons", []))
 
 
+# Field kinds the model is never offered: buttons are clicked, custom dropdowns are filled by code
+# (Phase 5) — they never reach the snapshot the model sees, so they are never its field keys either.
+_NOT_FOR_THE_MODEL = frozenset({"button", "combobox"})
+
+
 def _has_drivable(index: dict[str, dict[str, Any]]) -> bool:
-    """Any non-button field the agent could actually fill (comboboxes excluded)."""
-    return any(entry["kind"] != "button" for entry in index.values())
+    """Any field the agent could actually fill (buttons and comboboxes excluded)."""
+    return any(entry["kind"] not in _NOT_FOR_THE_MODEL for entry in index.values())
+
+
+def model_keys(keys: list[str], index: dict[str, dict[str, Any]]) -> list[str]:
+    """The field keys the model may name (V1): no sensitive question (V6), no custom dropdown."""
+    return [k for k in keys if _sensitive_key(k) is None and index[k]["kind"] != "combobox"]
 
 
 def _field_is_sensitive(field: dict) -> bool:
@@ -347,6 +370,7 @@ class BaselineA:
         )
         self.guard = RunGuard(run_id=self.run_id, meter=client.meter, limits=self.limits)
         self.builder = builder  # optional: records verified actions into a playbook (learn-once seam)
+        self.last_problems: dict[str, str] = {}  # the latest final read-back's failures, named by the gate
 
     # ── prompting ────────────────────────────────────────────────────────
 
@@ -584,8 +608,10 @@ class BaselineA:
         """Re-read every required field from the DOM and compare against the profile (V2).
 
         Returns {field_key: problem} — empty dict means every required field is correct.
+        The last result is kept in `last_problems`, so the gate can name the fields.
         """
         problems: dict[str, str] = {}
+        self.last_problems = problems
         for key in required:
             entry = index[key]
             if key not in filled:
@@ -651,10 +677,10 @@ class BaselineA:
             self.builder.ats_family = ats_family(url, last_snapshot)
             self.builder.profile_id = profile_fingerprint(self.profile)
         index: dict[str, dict[str, Any]] = {}
-        skipped = [f for f in last_snapshot.get("fields", []) if _is_custom_dropdown(f)]
+        skipped = [f for f in last_snapshot.get("fields", []) if _is_custom_dropdown(f) and not f.get("hidden")]
         if skipped:
             logger.warning(
-                "skipping %d custom-dropdown field(s) — known limitation (edge-cases.md #1): %s",
+                "%d custom dropdown(s) this agent does not fill (edge-cases.md #1) — a required one fails the gate: %s",
                 len(skipped),
                 ", ".join(str(f.get("label") or f.get("id") or "?") for f in skipped),
             )
@@ -665,9 +691,9 @@ class BaselineA:
                 keys, index = build_field_index(snapshot)
                 # V6 constraint: sensitive fields are filled by code, never offered to the LLM
                 self._fill_sensitive(index, filled)
-                llm_keys = [k for k in keys if _sensitive_key(k) is None]
+                llm_keys = model_keys(keys, index)
                 required = [k for k in keys if index[k]["required"] and index[k]["kind"] != "button"]
-                missing = [k for k in required if k not in filled and k not in failed and _sensitive_key(k) is None]
+                missing = [k for k in required if k not in filled and k not in failed and k in llm_keys]
                 page_advanced = self.session.page.url != last_url
                 if page_advanced:
                     self.guard.reset_page_actions()  # V8: per-page counter restarts on page advance
@@ -685,8 +711,9 @@ class BaselineA:
                 if state is PageState.PAGE_COMPLETE:
                     # verify against the profile BEFORE the submit click replaces the page
                     problems = self._final_problems(index, filled, required)
-                    # V6: a sensitive field the code could not fill is never handed to the AI to "fix"
-                    fixable = {k: v for k, v in problems.items() if k not in failed and _sensitive_key(k) is None}
+                    # V6: a sensitive field the code could not fill is never handed to the AI to "fix";
+                    # neither is a custom dropdown (filled by code, never offered to the model)
+                    fixable = {k: v for k, v in problems.items() if k not in failed and k in llm_keys}
                     if fixable:
                         verified = False
                         for key in fixable:
@@ -763,6 +790,7 @@ class BaselineA:
             submit_found=_submit_found(last_snapshot),
             submit_clicked=submit_clicked,
             post_received=post_received,
+            failed_fields=tuple(self.last_problems),
         )
         if not gate.ok:
             logger.warning("success gate failed: %s", ", ".join(gate.failed_checks))

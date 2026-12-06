@@ -19,7 +19,7 @@ Last updated: 2026-12-06 (after Task 21 — re-key keeps both names; earlier: Ta
 
 | # | Edge case | Status |
 |---|-----------|--------|
-| 1 | Custom dropdowns | known limitation |
+| 1 | Custom dropdowns | gate counts required ones (Task 32); filling: Phase 5 Tasks 34–37 |
 | 2 | Searchable dropdowns | known limitation |
 | 3 | Resume upload + auto-fill overwrite | tested |
 | 4 | Iframes | known limitation |
@@ -48,14 +48,26 @@ rules land in `specs/validation.md` V5–V7); snapshot records native `<select>`
 (`jobagent/browser/snapshot.py`). Live evidence from the Phase 1 exit check: **11** custom-dropdown
 fields on a real Reddit Greenhouse form (work-auth, sponsorship, location, all EEO questions)
 were skipped and logged, never offered to the LLM, and never failed the gate —
-`tests/test_baseline_a.py::test_baseline_a_skips_custom_dropdown_combobox_fields` proves the
-skip behavior; native `<select role="combobox">` stays drivable
+the old skip test was replaced in Task 32 (below); native `<select role="combobox">` stays drivable
 (`::test_native_select_with_combobox_role_is_drivable`).
 
 **Phase 5 (2026-12-07):** the skip hid failures — a user run on Affirm 8017286003 skipped 6 *required*
 dropdowns and still passed both gates (`PHASES.md`, Phase 5). Tasks 32–37 make a required dropdown that
 is not filled fail the gate by name, then fill dropdowns by code from the profile and record/replay them
 (`tasks/plan.md`, Phase 5). This entry's status changes as those tasks land.
+**Task 32 (done):** a visible custom dropdown now stays in the field index (`kind="combobox"`); a required
+one left empty fails the shared gate in Baseline A, Baseline B and replay, named as `field:<label>` after
+`required_fields_correct`. It is still never offered to the model. A combobox the user cannot see (the
+phone widget's country search on Greenhouse) is marked `hidden` by the snapshot and ignored. Tests:
+`tests/test_baseline_a.py::test_baseline_a_required_custom_dropdown_left_empty_fails_the_gate_by_name`,
+`::test_baseline_a_optional_and_hidden_comboboxes_do_not_fail_the_gate`,
+`tests/test_baseline_b.py::test_b_required_custom_dropdown_left_empty_fails_the_gate_by_name`,
+`tests/test_replay.py::test_replay_required_custom_dropdown_left_empty_is_reported_unfilled`.
+Consequence: the broken-page copy (`broken_page/`, the real Robinhood form behind `demo/scenario4_broken.py`)
+has 12 required custom dropdowns, so its learn leg now fails the gate until Tasks 34–37 fill them. Three
+of them (preferred office, relationships with employees, government officials) are questions the profile
+does not hold: they need Task 37's one bounded call or they fail by name. Its parity test keeps the
+2026-12-05 capture's scope (no dropdowns) and checks that the required dropdowns now reach the index.
 
 ### 2. Searchable dropdowns — known limitation
 

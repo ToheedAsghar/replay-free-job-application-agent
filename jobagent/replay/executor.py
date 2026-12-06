@@ -537,7 +537,7 @@ class ReplayExecutor:
             and key not in filled
             and key not in failed_keys
             and key not in matched_keys
-            and index[key]["kind"] != "button"
+            and index[key]["kind"] not in {"button", "combobox"}  # a custom dropdown is filled by code, never offered
             and _sensitive_key(key) is None
         ]
         # T2 targets narrow the offer to required/unaskable fields (label drift).
