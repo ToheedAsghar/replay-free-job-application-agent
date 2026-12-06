@@ -67,4 +67,6 @@ One branch + one PR per concern, squash merge, user approval before every merge.
 
 - **Frozen job set (Task 24, public boards API, no model call, no cost):** `python demo/pick_jobs.py`, seed 20261206, 2026-12-06: affirm 8017286003, cloudflare 8336559, figma 6226427004, reddit 7980795, robinhood 8356383 (+ the mock form), recorded in `demo/jobs.json`. A second real run gave the identical list. The first pick included airbnb, okta and stripe, whose canonical URL redirects to the company's own careers site (V8's domain check would stop a run there), so the picker now follows redirects and skips such boards.
 
+- **Snapshot vs full page tokens (Task 29, `python demo/measure_snapshot.py`, tiktoken `o200k_base` for gpt-4o-mini, no model call, 2026-12-06):** form-scoped snapshot vs full page HTML — affirm 945 vs 46,138 (48.82x), cloudflare 693 vs 26,830 (38.72x), figma 723 vs 23,653 (32.72x), reddit 767 vs 26,279 (34.26x), robinhood 1,113 vs 32,674 (29.36x), mock 349 vs 358 (1.03x). Total 4,590 vs 155,932 tokens (33.97x). The mock form is tiny, so its ratio says nothing about real forms. The count is of the snapshot JSON alone, not of the whole prompt (profile and instructions are extra).
+
 - **Exit check:** pending — three-way metrics table, research doc measured numbers, README, Dockerfile smoke run, demo video, deliverable packaging.

@@ -410,7 +410,7 @@ Tasks 19–22 known issues ─► Checkpoint G                │
 - [ ] `docs/metrics.md` holds the three-way table from one full run; any agent that failed a job is shown as failed
 - [ ] numbers logged in `PHASES.md`; you approve before the research doc uses them
 
-- [ ] **Task 29: `measure-snapshot-vs-full-page-tokens`** — research Q1 needs the token cost of the form-scoped snapshot against the full page HTML for the frozen jobs. Count with a pinned tokenizer (no LLM calls, no cost); add the tokenizer as a pinned dependency. *Needs from you:* OK to add `tiktoken` (**Recommended**), or one tiny paid call per page to read `prompt_tokens`.
+- [x] **Task 29: `measure-snapshot-vs-full-page-tokens`** (done: this PR) — research Q1 needs the token cost of the form-scoped snapshot against the full page HTML for the frozen jobs. Count with a pinned tokenizer (no LLM calls, no cost); add the tokenizer as a pinned dependency. *Needs from you:* OK to add `tiktoken` (**Recommended**), or one tiny paid call per page to read `prompt_tokens`.
   - *Acceptance criteria:*
     - [ ] a script prints snapshot tokens vs full-page tokens per job and the ratio
     - [ ] the tokenizer matches the model named in `pricing.json`
