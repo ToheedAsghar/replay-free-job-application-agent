@@ -44,7 +44,8 @@
     "how_did_you_hear": "Company career site",
     "lgbtq": "Prefer not to say",
     "pronouns": "they/them",
-    "criminal_record": "No"
+    "criminal_record": "No",
+    "consent_demographic_data": "No"
   },
   "templates": {
     "why_this_role": "I am excited about the {role} role at {company} because my experience aligns with the team's work.",

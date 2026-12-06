@@ -284,7 +284,7 @@ Context: the Reddit run and the Task 14 demo left seven open items (listed in `t
   - *Files:* `Dockerfile`, `.dockerignore`, `docker/smoke.sh`, `docker/make_seed.py`, `docker/seed/playbooks/*.json`, one test, `PHASES.md`, README line
   - *Scope:* M (about 7 files, all small)
 
-- [ ] **Task 19: `add-consent-setting`** — edge case #13. A `consent` entry in the profile set by the user; code fills the consent checkbox from it; the AI never answers it and it is never saved as a general answer; a missing setting leaves the box empty and the run reports `ok: False`.
+- [x] **Task 19: `add-consent-setting`** (done: PR pending) — edge case #13. A `consent` entry in the profile set by the user; code fills the consent checkbox from it; the AI never answers it and it is never saved as a general answer; a missing setting leaves the box empty and the run reports `ok: False`.
   - *Needs from you:* the setting's name and default. **Recommended:** `sensitive.consent_demographic_data`, no default (missing → honest failure).
   - *Findings from reading the code (2026-12-06):*
     - V6 already has the machinery: `SENSITIVE_MARKERS` in `jobagent/baseline/agent_a.py` maps a page label (word-boundary regex) to a `profile["sensitive"]` key; `_fill_sensitive` fills it by code (checkbox → `check`/`uncheck` from `yes/true/1/checked`), the resolver and the replay executor both refuse to send it to the model, and repair refuses it as a target. **So consent is one new marker plus one profile key, not a new mechanism.**

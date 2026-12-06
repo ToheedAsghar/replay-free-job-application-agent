@@ -13,7 +13,7 @@ or mechanism. Nothing is marked handled or tested without a real pointer; gaps s
 Table qualifier **(unit guard)** — covered by unit tests of the V2/V4 validation primitives; the
 end-to-end procedure belongs to a later task (entries 3 and 10 say which).
 
-Last updated: 2026-12-06 (after Task 16 — free text owned by a template; earlier: Task 13, the broken-page break surface; Phase 1 exit check was 2026-12-02).
+Last updated: 2026-12-06 (after Task 19 — consent setting; earlier: Task 16 — free text owned by a template; earlier: Task 13, the broken-page break surface; Phase 1 exit check was 2026-12-02).
 
 ## Status at a glance
 
@@ -31,7 +31,7 @@ Last updated: 2026-12-06 (after Task 16 — free text owned by a template; earli
 | 10 | Healed target being the wrong field | tested (unit guard) |
 | 11 | Broken-page surface + external-script drift | tested |
 | 12 | Duplicate-label uploads (resume vs cover letter) | tested |
-| 13 | Consent checkbox answered by the AI | known limitation |
+| 13 | Consent checkbox answered by the AI | tested |
 | 14 | Drifted optional sensitive fields not refilled | known limitation |
 | 15 | Company-specific free text learned on another company | tested |
 
@@ -172,14 +172,28 @@ also fails the run. Pointers: `tests/test_healing.py::test_duplicate_label_uploa
 `::test_repair_prompt_carries_previous_selectors_and_page_order_rule`. Measured on the demo's
 hard break: exactly one `repair` row (`demo/scenario4_broken.py`).
 
-### 13. Consent checkbox answered by the AI — known limitation
+### 13. Consent checkbox answered by the AI — tested
 
 On the Reddit run the AI answered "Yes" to the demographic-data consent checkbox, and that
-answer was saved for reuse. A consent box is an acknowledgement the user should give, so this
-is wrong. Proposed fix, not built: an explicit consent setting in the profile, set by the user;
-code fills the box from it; the AI never answers it; it is never saved as a general answer; if
-the setting is missing the field is left empty and the run reports `ok: False`. Needs the user
-to agree the setting's name and default.
+answer was saved for reuse. A consent box is an acknowledgement the user should give, so that
+was wrong. **Fixed (Task 19):** the profile carries `sensitive.consent_demographic_data`, set
+by the user, with no default. It is one more V6 marker in `SENSITIVE_MARKERS`: "consent"
+within 120 characters of "demographic", "self-identif…" or "voluntary", in either order. Code
+fills the box from the setting (0 LLM calls); the AI is never shown or asked it; nothing is
+written to `answers-*.json`. With the setting missing the box stays empty and the run is not
+ok. Tests: `tests/test_baseline_a.py::test_consent_checkbox_filled_from_profile_with_no_llm_call`,
+`::test_consent_missing_setting_leaves_box_empty_and_run_not_ok`,
+`::test_sensitive_key_matches_only_demographic_consent`;
+`tests/test_replay.py::test_replay_fills_consent_from_profile_without_ai_or_saving`,
+`::test_replay_missing_consent_setting_leaves_box_empty_and_run_not_ok`.
+
+Two V6 leaks found while writing these tests, both fixed: Baseline A put the label of an
+unfilled sensitive field into its "fix them" hint, and the replay ask pass offered a
+sensitive field with no profile value to `ask_matcher`. Any sensitive question with a missing
+profile key was exposed, not only consent.
+
+**Still out of scope:** other consent boxes (privacy policy, data retention, marketing) do not
+match the pattern. They are treated as ordinary questions, so the AI can still answer them.
 
 ### 14. Drifted optional sensitive fields not refilled — known limitation
 
@@ -199,9 +213,9 @@ two-element selector matches are not covered yet. Entry **10** (healed wrong tar
 retry (see entry). Entry **3** (resume upload + auto-fill overwrite) is **tested** — unit
 guards plus an e2e recovery test and a passing live exit-check run (see entry). Entry **11**
 (broken-page surface) is **tested** — offline parity, deterministic breaks, and the serve
-helper (see entry). Entry **12** (duplicate-label uploads) is **tested**. Entries **13**
-(consent checkbox answered by the AI) and **14** (drifted optional sensitive fields not
-refilled) are known limitations. This section
+helper (see entry). Entry **12** (duplicate-label uploads) is **tested**. Entry **13**
+(consent checkbox) is **tested** (Task 19). Entry **14** (drifted optional sensitive fields
+not refilled) is a known limitation. This section
 must shrink — or each entry must gain a real pointer — as later tasks land; do not upgrade a
 status without a test or mechanism to cite.
 

@@ -84,7 +84,7 @@ Context: tasks/plan.md · one branch + one PR per task · user approves every me
 ## Phase 3c — Close the known issues (decisions first)
 - [x] **Task 18: add-dockerfile-and-smoke-run** — Dockerfile + mock smoke run in the container (no key, no cost); logged in `PHASES.md`
   - Deps: none · Scope: S–M
-- [ ] **Task 19: add-consent-setting** — consent checkbox from a profile setting; AI never answers it · *needs: name/default (recommended `sensitive.consent_demographic_data`, no default)*
+- [x] **Task 19: add-consent-setting** — consent checkbox from a profile setting; AI never answers it · *needs: name/default (recommended `sensitive.consent_demographic_data`, no default)*
   - Deps: decision · Scope: M
 - [ ] **Task 20: handle-current-company-question** — `facts.current_employer` answered free; missing value fails honestly, no call · *needs: your choice*
   - Deps: decision · Scope: S
