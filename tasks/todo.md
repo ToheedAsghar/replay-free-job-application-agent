@@ -133,7 +133,7 @@ Context: tasks/plan.md Phase 5 · stacked local branches (no `gh` on this machin
   - Deps: Task 32 · Scope: M
 - [x] **Task 35: fill-dropdowns-from-the-profile** — `standard.country`, `standard.region`, per-country facts (`by_country`), `history.previous_employers`, sensitive values with fallbacks, V6 pattern widened to "how did you (first) learn/find", Location (City) search from `standard.city`, privacy-policy agreement from a user-set `sensitive.consent_privacy_policy` (V6, never the model); code-filled in Baseline A and B, never offered to the model
   - Deps: Task 34 · Scope: M
-- [ ] **Task 36: record-and-replay-dropdowns** — learn records `select_option` on comboboxes; replay drives them at 0 calls and reads them in the settle hold; a new dropdown question on replay is answered from the profile first
+- [x] **Task 36: record-and-replay-dropdowns** — learn records `select_option` on comboboxes; replay drives them at 0 calls and reads them in the settle hold; a new dropdown question on replay is answered from the profile first
   - Deps: Task 35 · Scope: M
 - [ ] **Task 37: ask-once-for-unknown-dropdowns** — at most one bounded call (question + live options ≤ 40 + standard/facts), the answer must be a live option or abstain (V1), saved only after read-back (V5); never for sensitive questions
   - Deps: Task 36 · Scope: M

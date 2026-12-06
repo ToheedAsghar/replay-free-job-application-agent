@@ -497,7 +497,7 @@ Checkpoint L (docs per Decision 0)
   - *Files:* `jobagent/matcher/profile_answers.py`, `mapping.py`, `agent_a.py`, `agent_b.py`, `test_data/profile.json`, `specs/validation.md` (V6 wording), docs
   - *Scope:* M
 
-- [ ] **Task 36: `record-and-replay-dropdowns`** — a learn run records each verified dropdown pick as a `select_option` step; replay drives it with the driver (0 calls), the settle hold re-reads it, and a required dropdown with no step is answered from the profile in the deterministic pass. Option text is recorded as today's values are (the playbook's profile check still applies; Task 39 makes it portable).
+- [x] **Task 36: `record-and-replay-dropdowns`** — a learn run records each verified dropdown pick as a `select_option` step; replay drives it with the driver (0 calls), the settle hold re-reads it, and a required dropdown with no step is answered from the profile in the deterministic pass. Option text is recorded as today's values are (the playbook's profile check still applies; Task 39 makes it portable).
   - *Acceptance criteria:* [ ] fixture: learn then 2 replays fill every dropdown with 0 calls and IDENTICAL action logs; a wiped dropdown is re-picked once in the hold
   - *Files:* `jobagent/replay/executor.py`, tests
   - *Scope:* M

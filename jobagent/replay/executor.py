@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from jobagent.baseline.agent_a import _field_is_sensitive, _llm_visible_snapshot, _sensitive_key, build_field_index
+from jobagent.browser import combobox
 from jobagent.browser.dom import esc, kind_for, radio_label, read_field, resolve_radio_value
 from jobagent.browser.session import BrowserSession
 from jobagent.config import profile_fingerprint, profile_resume
@@ -46,7 +47,7 @@ _ANSWERABLE_KINDS = frozenset({"text", "select", "radio", "checkbox"})
 # Playbook action → index entry kinds it can drive (T2 pairing + response check).
 _ACTION_KINDS: dict[str, frozenset[str]] = {
     "fill_text": frozenset({"text"}),
-    "select_option": frozenset({"select"}),
+    "select_option": frozenset({"select", "combobox"}),
     "check": frozenset({"radio", "checkbox"}),
     "uncheck": frozenset({"checkbox"}),
     "upload_file": frozenset({"file"}),
@@ -94,7 +95,7 @@ class ReplayAction:
     field: str
     action: str
     value: str
-    source: str  # "playbook" | "template" | "matcher"
+    source: str  # "playbook" | "template" | "matcher" | "profile" (a custom dropdown with no recorded step)
 
 
 @dataclass(frozen=True)
@@ -143,6 +144,7 @@ class ReplayExecutor:
         self.ask_matcher = ask_matcher
         self.repair = repair
         self.guard = guard
+        self.profile = profile  # custom dropdowns with no recorded step are answered from it, by code
         self.profile_id = profile_fingerprint(profile)
         self.resume = profile_resume(profile)  # the only file replay ever uploads
 
@@ -234,6 +236,8 @@ class ReplayExecutor:
         elif action == "upload_file":
             page.set_input_files(selector, str(value), timeout=10_000)
             self._await_upload_value(entry, str(value))
+        elif action == "select_option" and kind == "combobox":
+            combobox.select(page, {**entry, "selector": selector}, str(value))  # V1: live options only
         elif action == "select_option":
             if str(value) in entry.get("options", []):
                 page.select_option(selector, label=str(value))
@@ -679,6 +683,45 @@ class ReplayExecutor:
         if patched:
             self.store.save(playbook)
 
+    def _fill_dropdowns_from_profile(
+        self,
+        keys: list[str],
+        index: dict[str, dict[str, Any]],
+        filled: set[str],
+        failed_keys: set[str],
+        actions: list[ReplayAction],
+        failed: list[str],
+    ) -> None:
+        """A custom dropdown with no recorded step: the profile answers it by code (0 calls), as in learn.
+
+        Same rules as Baseline A (`profile_answers`: V6, fixed profile keys, V7 facts; `choose_option`: one
+        live option by meaning). One the profile cannot answer stays unfilled and is reported — the ask pass
+        never sees a dropdown (Task 37 adds one bounded call for non-sensitive ones).
+        """
+        from jobagent.matcher.profile_answers import answer, choose_option
+
+        for key in keys:
+            entry = index.get(key)
+            if entry is None or entry["kind"] != "combobox" or key in filled or key in failed_keys:
+                continue
+            found = answer(key, self.profile)
+            if found is None or not found.values:
+                continue  # a required one is reported unfilled
+            try:
+                option = choose_option(found, combobox.options(self.session.page, entry, query=found.query), key)
+                if option is None:
+                    raise ValidationError("V7", f"no live option means the profile's answer ({found.source})")
+                self._execute_and_verify(key, "select_option", option, entry, entry["selector"])
+            except RunLimitExceeded:
+                raise
+            except Exception as exc:  # noqa: BLE001 — reported per field, the run continues
+                logger.warning("dropdown %r not filled from the profile: %s", key, exc)
+                failed.append(f"{key}: {exc}")
+                failed_keys.add(key)
+                continue
+            filled.add(key)
+            actions.append(ReplayAction(key, "select_option", option, "profile"))
+
     def _replacement_locates(self, page_key: str, entry: dict[str, Any], selector: str) -> bool:
         """V1-analog locator check (+ sibling guard) for one repair replacement.
 
@@ -816,6 +859,8 @@ class ReplayExecutor:
         # select/radio/checkbox route through the matcher with value→option mapping
         # (V7) applied before execution. New questions stay unanswered here on
         # purpose: rung (c) repairs first, ask comes last (ordering rule below).
+        self._fill_dropdowns_from_profile(keys, index, filled, failed_keys, actions, failed)
+
         pending_ask: list[str] = []
         for key in keys:
             if key in filled or key not in index:
