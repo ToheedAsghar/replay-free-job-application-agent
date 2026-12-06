@@ -444,6 +444,89 @@ Tasks 19–22 known issues ─► Checkpoint G                │
 
 **Parallelizable:** Tasks 17, 18 and 24 are independent; Task 29 needs only Task 24; Tasks 19–22 are independent of each other (but each waits for your decision). Sequential: Task 26 → 27 → 28 → Checkpoint H → 30.
 
+## Phase 5 — Honest gate, custom dropdowns, transfer
+
+Context: `docs/plan.md` Phase 5, started 2026-12-07 after Checkpoint I. Evidence: `python -m jobagent.apply https://job-boards.greenhouse.io/affirm/jobs/8017286003 --relearn` skipped 6 required custom dropdowns (Country, Pronouns, sponsorship in Canada, U.S. state or Canadian province, how did you first learn about Affirm, previously employed at Affirm) and both the learn gate and the replay gate said `ok=True`. Cause: `build_field_index` (`jobagent/baseline/agent_a.py`) drops every combobox, and it is the only source of the required-field list for Baseline A, Baseline B and replay.
+
+Measured on the real form (free, no model call, 2026-12-07): each react-select dropdown is an `input.select__input[role=combobox]` with `aria-required="true"` and a `<label for>`; its options appear only after it is opened, in `#react-select-<id>-listbox`; the phone widget has its own hidden `role=combobox` search box and `role=option` list, so options must be read from the dropdown's own listbox; typing filters the list; after a pick the Country box shows only `+1`, but the reopened list marks the chosen option `aria-selected="true"`. Option counts: Country 244, Pronouns 6, sponsorship 2 (Yes/No), state/province 61, how did you learn 22, previously employed 5.
+
+**Decisions:**
+- Dropdowns are filled **by code from the profile in every agent** (the same mechanics for Baseline A, Baseline B and ours), never offered to the model in the page snapshot. Long option lists never reach a prompt. This keeps the comparison fair: the agents still differ in how they decide the other fields.
+- A required dropdown the code cannot fill is a **named gate failure**, never a skip. A question the profile should answer but cannot (sponsorship for a country the profile does not cover; a sensitive question with no matching option) fails honestly with no model call.
+- **Decision 0 is yours** (before Checkpoint L): hold the submission and redo the package with the new numbers, or ship Phase 5 as a dated addendum without touching the approved Phase 4 numbers.
+
+Dependency graph:
+
+```
+Task 32 honest gate ─► Task 33 count on the job set (free)
+        └─► Task 34 combobox driver ─► Task 35 profile values ─► Task 36 record + replay ─► Task 37 ask once
+                                                                         └─► Checkpoint J (real form) ─► Task 38 transfer ─► Checkpoint K (PAID)
+                                                                         └─► Task 39 portable values (cut first)
+Checkpoint L (docs per Decision 0)
+```
+
+- [ ] **Task 32: `count-required-dropdowns-in-the-gate`** — the snapshot marks a combobox that is not rendered (`hidden`); `build_field_index` keeps visible comboboxes as `kind="combobox"` and drops hidden ones; nothing fills them yet, so a required one ends the run unfilled. The shared gate names each required field left wrong or empty (`field:<label>`) after `required_fields_correct`. Comboboxes stay out of the model's snapshot and its field keys.
+  - *Acceptance criteria:*
+    - [ ] a page with a required visible combobox gives `ok=False` with `field:<label>` on Baseline A, Baseline B and replay
+    - [ ] an optional combobox and the hidden phone-widget search box leave the verdict unchanged
+    - [ ] the Docker seed, the mock form and every existing test still pass; the model never sees a combobox
+  - *Verification:* tests in `tests/test_baseline_a.py`, `test_baseline_b.py`, `test_replay.py`, `test_browser_snapshot.py`; `make lint` + `make test`
+  - *Files:* `jobagent/browser/snapshot.py`, `jobagent/baseline/agent_a.py`, `agent_b.py`, `jobagent/replay/executor.py`, `jobagent/validation/verify.py`, `apply.py`, tests, `docs/edge-cases.md` #1
+  - *Scope:* M
+
+- [ ] **Task 33: `measure-required-dropdowns-on-the-job-set`** — the comparison logs hold verdicts, not snapshots, so they cannot be re-scored directly. Since no agent filled a dropdown in the Phase 4 run, a job's old pass turns into a fail under the new gate exactly when its form has a required visible dropdown. `demo/count_required_dropdowns.py` loads each `demo/jobs.json` form (no model call) and prints the count per job and the new-gate verdict for each old pass. `docs/metrics.md` stays byte-for-byte as generated (Checkpoint I).
+  - *Acceptance criteria:* [ ] one line per job with the date it was measured; a closed job is reported as closed, never guessed
+  - *Verification:* unit test on a parsed snapshot; one real run (free)
+  - *Files:* `demo/count_required_dropdowns.py`, test, `PHASES.md`
+  - *Scope:* S
+
+- [ ] **Task 34: `add-combobox-driver`** — `jobagent/browser/combobox.py`: `options()` opens the dropdown and reads its own listbox (`aria-controls`, else `react-select-<id>-listbox`), typing a query when the list is empty (async lists); `select()` clicks the option with that exact text; `read()` reopens the list and returns the `aria-selected` option (falls back to the shown value). `read_field` handles `kind="combobox"`, so V2 and the final read-back work in every agent. A react-select-style fixture form is served at the mock's `/dropdowns` (the `/` form and the Docker seed are untouched).
+  - *Acceptance criteria:*
+    - [ ] the fixture's options are read without the phone widget's options; a pick reads back as the option text even when the box shows a short form (`+1`)
+    - [ ] an option missing from the live list raises before any click (V1 real-option check)
+  - *Verification:* `tests/test_combobox.py` against the fixture
+  - *Files:* `jobagent/browser/combobox.py`, `jobagent/browser/dom.py`, `mock_ats/app.py`, tests
+  - *Scope:* M
+
+- [ ] **Task 35: `fill-dropdowns-from-the-profile`** — `jobagent/matcher/profile_answers.py` answers a dropdown question from the profile, or says it cannot (no model call): sensitive (V6) → previously employed at this company → country / state or province → facts through the matcher, country-aware. New profile keys: `standard.country`, `standard.region`, `facts.<fact>.by_country` (a fact's `value` is for `standard.country`, default United States; a question naming another country uses `by_country` or fails honestly), `facts.previously_employed_at.companies`. A sensitive value may be a list (first one that maps to an option wins; text fields use the first). V6's "how did you hear" pattern widens to "how did you (first) hear / learn / find out". `map_value_to_option` gains one rule: a bare Yes/No with exactly one eligible option picks it (Affirm's "I have not previously been employed at Affirm"). Baseline A and B code-fill every visible dropdown after the sensitive pass.
+  - *Acceptance criteria:*
+    - [ ] the 6 Affirm questions (fixture copy) are all filled from the test profile, 0 model calls
+    - [ ] sponsorship for a country with no `by_country` entry, and a sensitive value with no matching option, fail by name with no model call
+    - [ ] V6 still holds: no sensitive question, option or value reaches a prompt (`tests/test_profile_privacy.py`)
+  - *Verification:* `tests/test_profile_answers.py`, `test_mapping`/`test_matcher` additions, Baseline A/B fixture tests; regenerate the Docker seed (`docker/make_seed.py`, no API call) because the test profile changes
+  - *Files:* `jobagent/matcher/profile_answers.py`, `mapping.py`, `agent_a.py`, `agent_b.py`, `test_data/profile.json`, `specs/validation.md` (V6 wording), docs
+  - *Scope:* M
+
+- [ ] **Task 36: `record-and-replay-dropdowns`** — a learn run records each verified dropdown pick as a `select_option` step; replay drives it with the driver (0 calls), the settle hold re-reads it, and a required dropdown with no step is answered from the profile in the deterministic pass. Option text is recorded as today's values are (the playbook's profile check still applies; Task 39 makes it portable).
+  - *Acceptance criteria:* [ ] fixture: learn then 2 replays fill every dropdown with 0 calls and IDENTICAL action logs; a wiped dropdown is re-picked once in the hold
+  - *Files:* `jobagent/replay/executor.py`, tests
+  - *Scope:* M
+
+- [ ] **Task 37: `ask-once-for-unknown-dropdowns`** — a non-sensitive dropdown the profile cannot answer gets at most one call (question + live options, at most 40 + `standard` and `facts`); the reply is an exact live option or `null` (abstain), V1-checked, one V4 retry; learn records it after read-back (V5); replay saves it with the answer store so the next run is free. More than 40 options: fail by name, no call.
+  - *Acceptance criteria:* [ ] one metered call then 0 on re-run; an invented option is rejected and never saved; a sensitive dropdown is never asked
+  - *Files:* `jobagent/matcher/profile_answers.py` or a new `ask_option`, agents, executor, tests
+  - *Scope:* M
+
+**Checkpoint J — dropdowns on the real form (user present):**
+- [ ] free: lint + tests green; a code-only dropdown fill on the real Affirm form (no model call) fills all 6 and reads them back
+- [ ] PAID (about $0.002, stated and approved first): `python -m jobagent.apply <affirm 8017286003> --relearn` with the test profile, then 2 replays: every dropdown filled or named in the gate; replays 0 calls; determinism IDENTICAL; numbers in `PHASES.md`
+
+- [ ] **Task 38: `add-transfer-scenario`** — `demo/scenario6_transfer.py` with one shared store and its own `JOBAGENT_RUNS_DIR`, the test profile, fill-only. Job 1 = the first job in `demo/jobs.json` order whose learn passes (skips logged with reasons). Jobs 2–5: exactly ONE first attempt through replay (no learn fallback) with tokens, calls (new-question and repair counted apart), cost, wall time (fresh: the 3.2 s figure predates the settle wait), required fields filled of total, gate and failed checks; then a second attempt on the same state for determinism, labelled "same-state replay". Baseline A on the same 4 jobs under the same gate. Savings = 1 − transfer tokens / Job 1 tokens (Job 1 with 0 tokens → absolute counts, percentage "undefined"). The report renders a transfer table from the run files.
+  - *Acceptance criteria:* [ ] self-asserting like scenarios 1–5; every job reported, failures included; misses of the 95% and the Baseline A targets flagged, not hidden
+  - *Files:* `demo/scenario6_transfer.py`, `jobagent/metrics/report.py`, tests
+  - *Scope:* M
+
+**Checkpoint K — transfer run (user present, PAID; cost stated from measured per-run figures first):**
+- [ ] all 4 transfers in the generated table and in `PHASES.md`; targets: ≥95% fewer tokens than Job 1 per passing transfer (99% stretch), transfer success ≥ Baseline A's on the same 4 jobs
+
+- [ ] **Task 39: `resolve-playbook-values-from-the-profile`** (cut first) — `Step.source` (`profile:<key>`, `fact:<key>`, `template:<id>`, `answer:<id>`, `literal`), set only when exactly one profile value matches; replay resolves sourced values from the current profile and keeps the profile check for `literal` steps only; an old playbook loads as all `literal`.
+  - *Acceptance criteria:* [ ] mock-only: learn under profile A, replay under profile B fills B's values at 0 calls; Docker smoke unchanged
+  - *Files:* `jobagent/recorder/builder.py`, `store.py`, `jobagent/replay/executor.py`, tests
+  - *Scope:* M
+
+**Checkpoint L — Phase 5 exit check (user present):**
+- [ ] docs updated per Decision 0 (metrics, research doc ≤5pp, README, demo script/video, or a dated addendum); lint + tests green; Docker smoke; `PHASES.md` Phase 5 logged; you approve
+
 ## Risks and Mitigations
 
 | Risk | Impact | Mitigation |

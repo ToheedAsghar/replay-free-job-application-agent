@@ -153,6 +153,8 @@ Sequential — **a phase starts only after the previous exit check passes**, how
 
 **Phase 4 — Compare and package.** Baseline B; three-way metrics table; research doc measured numbers (Q1, Q7) + finish; README (incl. 3–4 lines on validation + link to `specs/validation.md`, and a note that free-text templates are templates, not AI answers); **small Dockerfile** (graded: the agent must run in a container or on a server) + one smoke run in it; demo video (screen-record terminal + browser — no ffmpeg); deliverable packaging (below).
 
+**Phase 5 — Honest gate, custom dropdowns, transfer (added 2026-12-07, after Checkpoint I).** A real run on Affirm skipped 6 required custom dropdowns and still passed the gate. Phase 5 makes a required dropdown that was not filled fail the gate in every agent, fills dropdowns by code from the profile (a bounded AI call only for a non-sensitive question the profile cannot answer), records and replays them, then measures transfer across companies with one shared playbook (learn on Job 1, first attempt on Jobs 2–5). Portable playbook values (`Step.source`) come last and may be cut. Tasks and checkpoints: `tasks/plan.md` and `tasks/todo.md`, Phase 5. Out of scope: LinkedIn, Workday, a shared-engine refactor.
+
 **If behind, cut in this order:** Baseline B → mock extras. **Never cut:** the validation layer, real-form replay. (Score weights: 40% demo, 25% transfer + healing.)
 
 **Deliverable packaging** (user does the outward-facing steps; I prepare everything; the private GitHub repo already exists from Phase 0): draft email for shohzotnurullayev@gmail.com, daily-update drafts (end of each day, per the assignment), booking link reminder (cal.com/buildg.com/30min).

@@ -120,3 +120,35 @@ Context: tasks/plan.md · one branch + one PR per task · user approves every me
 
 ### Checkpoint I — Phase 4 exit check (user present)
 - [x] Lint + tests green; Docker smoke logged; research doc ≤5pp with 8 answers; `docs/metrics.md` generated; README commands verified; `PHASES.md` Phase 4 logged; user approves the package
+
+## Phase 5 — Honest gate, custom dropdowns, transfer
+Context: tasks/plan.md Phase 5 · stacked local branches (no `gh` on this machine: you push and open the PRs, merge in order) · TDD · `make lint` + `make test` in every PR description.
+
+- [ ] **Decision 0** (before Checkpoint L): (a) hold the submission and redo metrics, research doc, README and video with the new numbers, or (b) submit Phase 4 as approved and ship Phase 5 as a dated addendum
+- [ ] **Task 32: count-required-dropdowns-in-the-gate** — visible comboboxes stay in the field index (`kind="combobox"`); a required one left empty fails the gate by name in all three agents; hidden widget comboboxes (the phone country search) are ignored
+  - Deps: none · Scope: M
+- [ ] **Task 33: measure-required-dropdowns-on-the-job-set** — free script: required visible comboboxes per frozen job; old pass → new-gate verdict per job (no model call)
+  - Deps: Task 32 · Scope: S
+- [ ] **Task 34: add-combobox-driver** — open, read the dropdown's own listbox options, pick, read back via `aria-selected`; type-to-filter when the list is empty; react-select-style fixture at mock `/dropdowns`
+  - Deps: Task 32 · Scope: M
+- [ ] **Task 35: fill-dropdowns-from-the-profile** — `standard.country`, `standard.region`, per-country facts (`by_country`), `previously_employed_at`, sensitive values with fallbacks, V6 pattern widened to "how did you (first) learn/find"; code-filled in Baseline A and B, never offered to the model
+  - Deps: Task 34 · Scope: M
+- [ ] **Task 36: record-and-replay-dropdowns** — learn records `select_option` on comboboxes; replay drives them at 0 calls and reads them in the settle hold; a new dropdown question on replay is answered from the profile first
+  - Deps: Task 35 · Scope: M
+- [ ] **Task 37: ask-once-for-unknown-dropdowns** — at most one bounded call (question + live options ≤ 40 + standard/facts), the answer must be a live option or abstain (V1), saved only after read-back (V5); never for sensitive questions
+  - Deps: Task 36 · Scope: M
+
+### Checkpoint J — dropdowns on the real form (user present; learn is PAID, about $0.002)
+- [ ] Free: fixture tests green; dropdown fill on the real Affirm form with no model call. Paid: learn + 2 replays on Affirm 8017286003, all 6 dropdowns filled or named in the gate, replays 0 calls and IDENTICAL
+
+- [ ] **Task 38: add-transfer-scenario** — `demo/scenario6_transfer.py`: one shared store, Job 1 by a fixed rule, ONE first attempt on Jobs 2–5, Baseline A on the same 4 jobs, a same-state second attempt for determinism; transfer table in `jobagent/metrics/report.py`
+  - Deps: Checkpoint J · Scope: M
+
+### Checkpoint K — transfer run (user present, PAID; cost stated first)
+- [ ] All 4 transfers reported with failures; ≥95% fewer tokens than Job 1 per passing transfer; transfer success ≥ Baseline A's on the same jobs; misses flagged
+
+- [ ] **Task 39: resolve-playbook-values-from-the-profile** (cut first) — `Step.source`; replay resolves profile-bound values from the current profile; old playbooks load as `literal`
+  - Deps: Task 36 · Scope: M
+
+### Checkpoint L — Phase 5 exit check (user present)
+- [ ] Docs per Decision 0; lint + tests green; Docker smoke; `PHASES.md` Phase 5 logged; you approve
