@@ -17,6 +17,7 @@ import argparse
 import json
 import logging
 import re
+import time
 from collections.abc import Collection
 from pathlib import Path
 from typing import Any
@@ -42,6 +43,7 @@ from jobagent.config import (
 )
 from jobagent.llm.client import LLMClient
 from jobagent.llm.meter import Meter
+from jobagent.metrics.manifest import append_manifest, manifest_path_for
 from jobagent.recorder import PlaybookBuilder, PlaybookStore, ats_family, ranked_strategies
 from jobagent.validation import ValidationError
 from jobagent.validation.ai_output import validate_ai_output
@@ -797,11 +799,22 @@ def main(argv: list[str] | None = None) -> int:
     client = LLMClient(meter=Meter(), run_id=run_id)
     domain = urlparse(args.url).hostname or ""
     builder = PlaybookBuilder(ats_family(args.url)) if args.record else None
+    started = time.perf_counter()
     with BrowserSession(expected_domain=domain, allow_submit=args.mock) as session:
         agent = BaselineA(
             client=client, session=session, profile=profile, model=args.model, run_id=run_id, builder=builder
         )
         gate = agent.run(args.url)
+    append_manifest(  # a --record run IS our agent's learn leg; without it this is the Baseline A comparison run
+        agent="ours" if args.record else "baseline_a",
+        leg="learn" if args.record else "single",
+        job=args.url,
+        run_id=run_id,
+        ok=gate.ok,
+        failed_checks=gate.failed_checks,
+        wall_seconds=time.perf_counter() - started,
+        path=manifest_path_for(client.meter.path),
+    )
     print(f"success gate: ok={gate.ok} failed_checks={list(gate.failed_checks)}")
     if builder is not None:
         if not gate.ok:

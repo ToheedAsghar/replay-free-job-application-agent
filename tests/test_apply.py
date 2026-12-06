@@ -334,3 +334,15 @@ def test_missing_company_leaves_the_text_empty_and_says_what_to_pass(
     assert "UNFILLED: Why do you want to work here?" in out
     assert "--company" in out
     assert mock_app.state.submissions == []  # nothing is submitted with an empty required answer
+
+
+def test_apply_writes_a_manifest_row_per_leg_beside_the_meter(tmp_path: Path, mock_url: str, llm) -> None:
+    llm.script = _mock_learn_script()
+    assert _run(mock_url, tmp_path / "store", "--mock", "--company", "Globex") == 0
+    rows = [json.loads(line) for line in (llm.meter_path.parent / "manifests.jsonl").read_text().splitlines()]
+    assert [(row["agent"], row["leg"], row["ok"]) for row in rows] == [
+        ("ours", "learn", True),
+        ("ours", "replay", True),
+    ]
+    assert all(row["job"] == mock_url and row["wall_seconds"] > 0 for row in rows)
+    assert rows[0]["run_id"] != rows[1]["run_id"]

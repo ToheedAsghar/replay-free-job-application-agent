@@ -107,3 +107,25 @@ def test_sensitive_fields_are_code_filled_and_never_sent_to_the_model(tmp_path: 
     for call in sdk.chat.completions.create.call_args_list:
         sent = json.dumps(call.kwargs["messages"])
         assert '"sensitive"' not in sent and "How did you hear" not in sent and "Company career site" not in sent
+
+
+def test_main_appends_a_baseline_b_manifest_row(tmp_path: Path, mock_url: str, monkeypatch) -> None:
+    from unittest.mock import MagicMock
+
+    from jobagent.baseline import agent_b
+    from jobagent.llm.client import LLMClient
+    from jobagent.llm.meter import Meter
+
+    meter_path = tmp_path / "tokens.jsonl"
+    sdk = MagicMock()
+    sdk.chat.completions.create.return_value = MagicMock(
+        usage=MagicMock(prompt_tokens=100, completion_tokens=50),
+        choices=[MagicMock(message=MagicMock(content=_page_reply()))],
+    )
+    pricing = {"gpt-4o-mini": {"input_per_1m": 0.15, "output_per_1m": 0.60}}
+    monkeypatch.setattr(agent_b, "Meter", lambda: Meter(path=meter_path, pricing=pricing))
+    monkeypatch.setattr(agent_b, "LLMClient", lambda meter, run_id: LLMClient(meter=meter, run_id=run_id, sdk=sdk))
+    code = agent_b.main([mock_url, "--mock", "--profile", str(config.TEST_PROFILE_PATH), "--run-id", "b-main"])
+    assert code == 0
+    row = json.loads((tmp_path / "manifests.jsonl").read_text().strip())
+    assert (row["agent"], row["run_id"], row["ok"], row["job"]) == ("baseline_b", "b-main", True, mock_url)

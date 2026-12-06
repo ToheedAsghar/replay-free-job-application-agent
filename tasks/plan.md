@@ -376,7 +376,7 @@ Tasks 19–22 known issues ─► Checkpoint G                │
   - *Files:* `demo/pick_jobs.py`, `demo/jobs.json`, tests
   - *Scope:* S
 
-- [ ] **Task 26: `add-run-manifests-and-metrics-report`** — each runner appends one row to `storage/runs/manifests.jsonl` (run_id, agent, job URL, ok, failed checks, wall seconds, determinism where measured). `jobagent/metrics/report.py` joins it with `tokens.jsonl` and renders the required table (tokens/run, $/run, success %, time/run, LLM calls/run, determinism) as Markdown and CSV.
+- [x] **Task 26: `add-run-manifests-and-metrics-report`** (done: this PR) — each runner appends one row to `storage/runs/manifests.jsonl` (run_id, agent, job URL, ok, failed checks, wall seconds, determinism where measured). `jobagent/metrics/report.py` joins it with `tokens.jsonl` and renders the required table (tokens/run, $/run, success %, time/run, LLM calls/run, determinism) as Markdown and CSV.
   - *Acceptance criteria:*
     - [ ] the table has one column per agent (AI every step, AI once per page, ours) and is built only from files, never from literals
     - [ ] an agent with no rows is shown as "not run", never as zero

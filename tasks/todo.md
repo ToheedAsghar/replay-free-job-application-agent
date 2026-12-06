@@ -101,7 +101,7 @@ Context: tasks/plan.md · one branch + one PR per task · user approves every me
   - Deps: Checkpoint G · Scope: M
 - [x] **Task 24: freeze-the-job-set** — `demo/pick_jobs.py` + `demo/jobs.json`, seeded · *needs: N (recommended 5 + mock)*
   - Deps: none · Scope: S
-- [ ] **Task 26: add-run-manifests-and-metrics-report** — manifests + `jobagent/metrics/report.py` (md + csv)
+- [x] **Task 26: add-run-manifests-and-metrics-report** — manifests + `jobagent/metrics/report.py` (md + csv)
   - Deps: Task 23 · Scope: M
 - [ ] **Task 27: add-scenario-drivers-1-3** — self-asserting drivers; PAID on real forms
   - Deps: Tasks 24, 26 · Scope: M

@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import time
 from typing import Any
 from urllib.parse import urlparse
 from uuid import uuid4
@@ -31,6 +32,7 @@ from jobagent.browser.session import SUBMIT_LIKE, BrowserSession, SubmitBlockedE
 from jobagent.config import ProfileError, hide_local_paths, llm_profile, load_profile
 from jobagent.llm.client import LLMClient
 from jobagent.llm.meter import Meter
+from jobagent.metrics.manifest import append_manifest, manifest_path_for
 from jobagent.validation import ValidationError
 from jobagent.validation.ai_output import validate_ai_output
 from jobagent.validation.retry import RunLimitExceeded
@@ -238,8 +240,18 @@ def main(argv: list[str] | None = None) -> int:
     run_id = args.run_id or uuid4().hex[:12]
     client = LLMClient(meter=Meter(), run_id=run_id)
     domain = urlparse(args.url).hostname or ""
+    started = time.perf_counter()
     with BrowserSession(expected_domain=domain, allow_submit=args.mock) as session:
         gate = BaselineB(client=client, session=session, profile=profile, model=args.model, run_id=run_id).run(args.url)
+    append_manifest(
+        agent="baseline_b",
+        job=args.url,
+        run_id=run_id,
+        ok=gate.ok,
+        failed_checks=gate.failed_checks,
+        wall_seconds=time.perf_counter() - started,
+        path=manifest_path_for(client.meter.path),
+    )
     print(f"success gate: ok={gate.ok} failed_checks={list(gate.failed_checks)}")
     return 0 if gate.ok else 1
 

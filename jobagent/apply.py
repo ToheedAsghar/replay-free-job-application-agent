@@ -18,6 +18,7 @@ import argparse
 import ipaddress
 import logging
 import re
+import time
 from pathlib import Path
 from urllib.parse import urlparse
 from uuid import uuid4
@@ -28,6 +29,7 @@ from jobagent.config import ProfileError, load_profile
 from jobagent.healing import make_repair
 from jobagent.llm.client import LLMClient
 from jobagent.llm.meter import Meter
+from jobagent.metrics.manifest import append_manifest, manifest_path_for
 from jobagent.recorder import PlaybookBuilder, PlaybookStore, ats_family
 from jobagent.replay.executor import ReplayResult
 from jobagent.replay.runner import make_ask, print_result, replay_once
@@ -100,6 +102,7 @@ def _learn(url: str, *, domain: str, profile: dict, store: PlaybookStore, meter:
     print(LEARN_COST_NOTE)
     run_id = uuid4().hex[:12]
     builder = PlaybookBuilder(ats_family(url))
+    started = time.perf_counter()
     with BrowserSession(expected_domain=domain, allow_submit=False) as session:
         agent = BaselineA(
             client=LLMClient(meter=meter, run_id=run_id),
@@ -109,6 +112,16 @@ def _learn(url: str, *, domain: str, profile: dict, store: PlaybookStore, meter:
             builder=builder,
         )
         gate = agent.run(url)
+    append_manifest(
+        agent="ours",
+        leg="learn",
+        job=url,
+        run_id=run_id,
+        ok=gate.ok,
+        failed_checks=gate.failed_checks,
+        wall_seconds=time.perf_counter() - started,
+        path=manifest_path_for(meter.path),
+    )
     print(f"learn gate: ok={gate.ok} failed_checks={list(gate.failed_checks)}")
     if not gate.ok:
         print("playbook not saved (learn gate failed) — a working playbook is never overwritten")
@@ -171,6 +184,7 @@ def main(argv: list[str] | None = None) -> int:
                 return 1
 
         run_id = uuid4().hex[:12]
+        replay_started = time.perf_counter()
         with BrowserSession(expected_domain=domain, allow_submit=args.mock) as session:
             result = replay_once(
                 session,
@@ -191,6 +205,16 @@ def main(argv: list[str] | None = None) -> int:
         print(f"run stopped (V8): {exc}")
         return 1
 
+    append_manifest(
+        agent="ours",
+        leg="replay",
+        job=args.url,
+        run_id=run_id,
+        ok=gate is not None and gate.ok,
+        failed_checks=gate.failed_checks if gate is not None else ["required_fields_correct"],
+        wall_seconds=time.perf_counter() - replay_started,
+        path=manifest_path_for(meter.path),
+    )
     totals = meter.totals(run_id)
     tokens = totals["prompt_tokens"] + totals["completion_tokens"]
     print(f"replay LLM calls: {totals['calls']}, tokens: {tokens}, cost ${totals['cost_usd']:.6f}")
