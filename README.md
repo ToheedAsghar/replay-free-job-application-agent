@@ -8,7 +8,7 @@ A browser automation agent that learns to fill job application forms once, then 
 
 ### Prerequisites
 
-- Python 3.12 (via `pyenv 3.12.9`)
+- Python 3.12 or newer
 - OpenAI API key (placed in `.env`)
 - Chromium (installed via `playwright install chromium`)
 
@@ -30,14 +30,49 @@ cp .env.example .env
 # Edit .env and add your OPENAI_API_KEY
 ```
 
-### Run a Demo
+### Your profile
+
+Your answers and resume live outside the repo, side by side, in `~/.jobagent/`:
 
 ```bash
-# Scenario 4: broken-flow demo (learn intact form, heal when broken; uses the test profile)
-python demo/scenario4_broken.py
+mkdir -p -m 700 ~/.jobagent
+cp test_data/profile.json ~/.jobagent/profile.json   # then replace the example values with yours
+cp /path/to/your-resume.pdf ~/.jobagent/resume.pdf
+```
 
-# Or manually replay a learned form (needs ~/.jobagent/, see Profile data, or --profile PATH)
-python -m jobagent.replay <form-url> --store-root storage/
+The shipped `profile.json` is made-up test data ("Jordan Example"). See [Profile data](#profile-data) for the keys.
+
+### Fill one job application
+
+```bash
+python -m jobagent.apply <job-url>
+```
+
+One command per job URL. It identifies the ATS family, then:
+
+| Situation | What happens | Cost |
+|---|---|---|
+| A playbook for this family exists | Replays it (fields, templates, saved answers) | 0 tokens |
+| First time on this family | Prints the expected learn cost, learns the form once (fill-only), saves a playbook, then replays it | one paid learn run (measured on one Greenhouse form: 9 calls, 13,741 tokens, $0.002157) |
+| The replay fails | Prints the failed fields and stops. It never learns again by itself | 0 |
+| `--relearn` | Learns this form again, replacing its playbook | one paid learn run |
+
+Role and company are read from the page title and the URL; `--role` and `--company` override them. If either is missing, the free-text answer that needs it is left empty and the run says which flag to pass.
+
+**It never submits on a real site.** On a real domain every field is filled and the run stops at Submit, which is found but not clicked. `--mock` clicks Submit and is allowed on `localhost` only; against the mock ATS it also needs `--company`:
+
+```bash
+uvicorn mock_ats.app:app --port 8000 &
+python -m jobagent.apply http://127.0.0.1:8000/ --mock --company Globex   # first run learns (paid); the second replays for free
+```
+
+A playbook replays only with the profile it was learned with. After you change any answer, learn again with `--relearn`.
+
+### Run a demo
+
+```bash
+# Scenario 4: broken-flow demo (learn an intact form, heal when it breaks; uses the test profile; paid, about $0.01)
+python demo/scenario4_broken.py
 ```
 
 ## How It Works
@@ -80,6 +115,8 @@ Replay paths are pure code — given the same form and playbook, two runs produc
 ├── Makefile                            # make lint / make format / make test
 ├── pyproject.toml                      # Dependencies (pinned) + ruff/isort config
 ├── .env.example                        # Template for OPENAI_API_KEY
+├── Dockerfile                          # Container image (see Docker)
+├── docker/                             # Smoke script + seed playbook for the container
 ├── specs/validation.md                 # V1–V8 validation rules (single source of truth)
 ├── docs/
 │   ├── plan.md                         # Full implementation plan
@@ -95,11 +132,13 @@ Replay paths are pure code — given the same form and playbook, two runs produc
 │   │   ├── session.py                  # Playwright + hard Submit block + domain check
 │   │   ├── snapshot.py                 # Form-scoped a11y snapshot (compact JSON)
 │   │   └── dom.py                      # Field identification + V2 read-back helpers
+│   ├── apply.py                        # `python -m jobagent.apply <url>`: the one command
 │   ├── baseline/
 │   │   └── agent_a.py                  # AI on every step (learning baseline)
 │   ├── replay/
 │   │   ├── executor.py                 # Per-field replay loop + routing + healing
-│   │   ├── templates.py                # Free-text template filling
+│   │   ├── runner.py                   # One replay pass, shared by `replay` and `apply`
+│   │   ├── templates.py                # Free-text template filling (templates own these answers)
 │   │   └── __main__.py                 # CLI runner (run a replay twice, check determinism)
 │   ├── recorder/
 │   │   ├── builder.py                  # Per-field playbook builder + selector success counters
@@ -129,11 +168,13 @@ Replay paths are pure code — given the same form and playbook, two runs produc
 ├── mock_ats/
 │   └── app.py                          # Minimal Greenhouse-like form (full-submit path)
 ├── test_data/
-│   ├── profile.json                    # Test profile (standard, facts, sensitive, templates)
+│   ├── profile.json                    # Test fixture profile (made-up data)
 │   └── resume.pdf                      # Test resume
 ├── tests/
 │   ├── test_replay.py                  # Replay executor + determinism
 │   ├── test_healing.py                 # Healing ladder + repair calls
+│   ├── test_apply.py                   # The apply command (learn/replay/relearn, mock path)
+│   ├── test_profile*.py                # Profile loading, fingerprint, privacy of local paths
 │   ├── test_validation_*.py            # Validation rules
 │   ├── test_matcher.py                 # Question matcher (rapidfuzz + profile facts)
 │   └── ...                             # Other component tests
@@ -161,7 +202,9 @@ For details, rationale, and test cases, see [`specs/validation.md`](specs/valida
 
 ## Usage
 
-### Learn Once (Baseline A)
+### Learn Once (Baseline A, lower-level)
+
+`python -m jobagent.apply` does this for you. Use the pieces below to run one step alone.
 
 ```bash
 python -m jobagent.baseline.agent_a <url> \
@@ -171,7 +214,7 @@ python -m jobagent.baseline.agent_a <url> \
   --model gpt-4o-mini
 ```
 
-Fills the form, records every action, and saves a playbook under the detected `ats_family`.
+Fills the form, records every action, and saves a playbook under the detected `ats_family`. This is a paid run. Free-text answers that a profile template owns are never recorded.
 
 ### Replay (Deterministic Reruns)
 
@@ -230,35 +273,28 @@ All must pass before opening a pull request.
 ```
 
 Key test files:
-- `test_validation.py` — V1–V8 rules
+- `test_validation_ai_output.py`, `test_validation_verify.py`, `test_validation_retry.py` — V1–V8 rules
+- `test_apply.py` — the one command: learn, replay, `--relearn`, mock path
 - `test_matcher.py` — Question matching (rapidfuzz, profile facts)
 - `test_replay.py` — Determinism, field routing, healing
 - `test_healing.py` — Self-healing ladder
 
 ### Profile data
 
-Your answers and resume live outside the repo, side by side in `~/.jobagent/` (`profile.json` and `resume.pdf`). To start, copy `test_data/profile.json` there and replace its values with yours:
-
-```bash
-mkdir -p -m 700 ~/.jobagent
-cp test_data/profile.json ~/.jobagent/profile.json
-cp /path/to/your-resume.pdf ~/.jobagent/resume.pdf
-```
-
-Both `agent_a` and `replay` accept `--profile PATH` to use another profile. A relative `resume_path` is resolved against the profile's folder. A playbook replays only with the profile it was learned with: after changing any answer, or switching profiles, learn the form again with `--record` (a paid run). `test_data/` is the test fixture.
+The profile is `~/.jobagent/profile.json` plus `resume.pdf` beside it (setup above). `apply`, `replay` and `agent_a` all accept `--profile PATH` to use another one. A relative `resume_path` is resolved against the profile's folder. A playbook replays only with the profile it was learned with: after changing any answer, or switching profiles, learn the form again (`apply --relearn`, a paid run). `test_data/` is the test fixture. Non-sensitive sections go to the model during a learn run; the `sensitive` section never does, and the full resume path is kept out of prompts.
 
 ```json
 {
   "standard": {
-    "first_name": "...",
+    "full_name": "...",
     "email": "...",
     "phone": "...",
     "resume_path": "..."
   },
   "facts": {
-    "work_authorized": {
-      "value": true,
-      "wordings": ["work authorized", "right to work", "us work authorization"]
+    "work_authorization": {
+      "value": "Yes",
+      "accepted_wordings": ["are you authorized to work in the united states", "work authorization"]
     }
   },
   "sensitive": {
@@ -266,8 +302,8 @@ Both `agent_a` and `replay` accept `--profile PATH` to use another profile. A re
     "race": "..."
   },
   "templates": {
-    "why_this_role": "I am excited about {role} because...",
-    "why_this_company": "I admire {company} for..."
+    "why_this_role": "I want to join {company} because ...",
+    "why_this_company": "I admire {company} for ..."
   }
 }
 ```
@@ -279,13 +315,13 @@ See [`PHASES.md`](PHASES.md) for detailed timeline and exit-check results.
 - **Phase 0** (done): Repo, tooling, PR workflow
 - **Phase 1** (done): Foundation — meter, validation V1–V4+V8, browser + hard Submit block, Baseline A
 - **Phase 2** (done): Learn and replay — recorder, playbook, question matcher, V5–V7, determinism proven
-- **Phase 3** (in progress): Transfer and healing — self-healing ladder, broken-flow demo
-- **Phase 4** (pending): Metrics table, research doc, README, Dockerfile, demo video
+- **Phase 3** (done): Transfer and healing — self-healing ladder, broken-flow demo, profile in `~/.jobagent/`, the `apply` command, Dockerfile
+- **Phase 3c / 4** (in progress): known-issue fixes, Baseline B, metrics table, research doc, demo video
 
 ## Real Site Behavior
 
 - **Fill only:** Every field except Submit is filled
-- **Never submit:** Submit is never clicked on real domains (hard block in `browser/session.py`)
+- **Never submit:** Submit is never clicked on real domains (hard block in `browser/session.py`); `--mock` clicks it on localhost only
 - **Success = required fields correct ∧ Submit found ∧ Submit not clicked**
 - **No fake applications:** No real recruiter pipeline is polluted
 
@@ -347,4 +383,4 @@ This is a home assignment for educational purposes.
 
 ---
 
-**Last updated:** December 5, 2026 | **Phase:** 3 (Transfer and healing, in progress)
+**Last updated:** December 6, 2026 | **Phase:** 3c (closing known issues)
