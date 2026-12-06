@@ -90,7 +90,7 @@ Context: tasks/plan.md · one branch + one PR per task · user approves every me
   - Deps: decision · Scope: S
 - [x] **Task 21: keep-both-names-on-rekey** — repair keeps the old and new step names · *needs: your OK (recommended yes)*
   - Deps: decision · Scope: S–M
-- [ ] **Task 22: explain-repair-call-variance** (free part done; paid repro waits for your go-ahead) — cause of the 2 repair calls on replay 4, or 3 clean runs; PAID (about $0.01 per demo run) · *needs: repro plan OK*
+- [x] **Task 22: explain-repair-call-variance** (3 paid runs, no repeat) — cause of the 2 repair calls on replay 4, or 3 clean runs; PAID (about $0.01 per demo run) · *needs: repro plan OK*
   - Deps: decision · Scope: S–M
 
 ### Checkpoint G — known issues closed (user present)

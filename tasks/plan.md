@@ -323,7 +323,7 @@ Context: the Reddit run and the Task 14 demo left seven open items (listed in `t
   - *Files:* `jobagent/replay/executor.py`, tests
   - *Scope:* S–M
 
-- [ ] **Task 22: `explain-repair-call-variance`** (free part done: mechanism documented; paid repro awaits approval) — a second full demo run spent 2 repair calls where 0 were expected on replay 4. Find the cause before reporting "0 tokens" in the table. **Paid:** each demo run is about $0.01 measured (Phase 3 log: $0.010397). *Needs from you:* agree the repro plan (**Recommended:** 3 runs of `demo/scenario4_broken.py` with `-v` logging of which repair call fired and why; stop at the first repeat).
+- [x] **Task 22: `explain-repair-call-variance`** (done: this PR; 3 paid runs, no repeat) — a second full demo run spent 2 repair calls where 0 were expected on replay 4. Find the cause before reporting "0 tokens" in the table. **Paid:** each demo run is about $0.01 measured (Phase 3 log: $0.010397). *Needs from you:* agree the repro plan (**Recommended:** 3 runs of `demo/scenario4_broken.py` with `-v` logging of which repair call fired and why; stop at the first repeat).
   - *Acceptance criteria:*
     - [ ] the cause is written down with the measured rows that show it, or the variance is shown not to repeat in 3 runs
     - [ ] if it is a bug, a failing test first, then a fix
