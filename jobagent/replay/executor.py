@@ -729,14 +729,15 @@ class ReplayExecutor:
         locator_failed: list[tuple[str, Step, str]] = []  # (matched_key, step, failure) (T1)
         order: dict[str, int] = {}  # page key → playbook position (action log is reported in this order)
 
+        live_fields = {step.field for step in playbook.steps}
         for position, step in enumerate(playbook.steps):
             if step.action == "click":
                 continue  # replay is fill-only: Submit handling stays with the run drivers
-            match = self._match_entry(step.field, index)
-            for alias in step.aliases:  # an earlier name still on the page: same step, no repair
-                if match is not None:
-                    break
-                match = self._match_entry(alias, index)
+            # the step's own name first, then an earlier name still on the page (same step, no
+            # repair). An alias another step owns today is never used: it would fill that step's
+            # field with this step's value.
+            names = (step.field, *(alias for alias in step.aliases if alias not in live_fields))
+            match = next((m for name in names if (m := self._match_entry(name, index)) is not None), None)
             if match is None:
                 # field not on this form — per-field routing, playbook may be a
                 # superset. Kept as a rung-(c) candidate: if a required field is

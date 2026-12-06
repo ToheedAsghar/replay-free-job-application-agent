@@ -270,5 +270,8 @@ exactly 1 repair row: the re-key itself, then 0 on the re-runs. Tests:
 `::test_aliases_survive_save_load_and_builder_roundtrip`, and the unchanged
 `::test_hard_break_one_repair_row_rekeys_playbook_and_reruns_free`.
 
+An alias that another step uses as its own field today is skipped, so a re-keyed step can never fill a
+field that another step owns (`::test_alias_never_shadows_another_steps_live_field`).
+
 Limit: the alias list grows by one name per re-key and is never pruned. Two different learned
 fields that drift to the same label are still ambiguous, as before.

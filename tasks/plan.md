@@ -314,7 +314,7 @@ Context: the Reddit run and the Task 14 demo left seven open items (listed in `t
   - *Files:* `test_data/profile.json`, `jobagent/matcher/`, tests
   - *Scope:* S
 
-- [x] **Task 21: `keep-both-names-on-rekey`** (done: PR pending) — "Preferred Name" was re-keyed to "Preferred First Name" on Reddit, which can break the Affirm playbook. Repair keeps the old step and adds the new one instead of replacing it. *Recommended:* yes.
+- [x] **Task 21: `keep-both-names-on-rekey`** (done: PR #36) — "Preferred Name" was re-keyed to "Preferred First Name" on Reddit, which can break the Affirm playbook. Repair keeps the old step and adds the new one instead of replacing it. *Recommended:* yes.
   - *Acceptance criteria:*
     - [ ] after a re-key both names replay from one playbook
     - [ ] the Task 14 demo still reports exactly 1 repair row on the hard break

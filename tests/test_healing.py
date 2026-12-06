@@ -1371,3 +1371,30 @@ def test_aliases_survive_save_load_and_builder_roundtrip(tmp_path: Path) -> None
     del data["steps"][0]["aliases"]
     path.write_text(json.dumps(data))
     assert store.load("example.com:abc").steps[0].aliases == []
+
+
+def test_alias_never_shadows_another_steps_live_field(sessions, tmp_path: Path) -> None:
+    """Step X (re-keyed away from 'Full name') comes BEFORE step Y, which owns 'Full name' now."""
+    server, url = _serve(tmp_path, ORIGINAL_PAGE)
+    try:
+        session = sessions(expected_domain="127.0.0.1")
+        family = _family_of(session, url)
+        builder = PlaybookBuilder(family, TEST_PROFILE_ID)
+        for field, value, selector in (
+            ("Given name", "Alice Wrong", '[id="given"]'),  # X: no such field on this page
+            ("Full name", "Jordan Example", '[id="full_name"]'),  # Y: owns the page's field
+        ):
+            builder.record_success(
+                field=field, action="fill_text", value=value, selector=selector, selector_type="css", verified=True
+            )
+        playbook = builder.build()
+        playbook.steps[0].aliases = ["Full name"]  # X was once called "Full name"
+        store = PlaybookStore(root=tmp_path / "store")
+        store.save(playbook)
+
+        result = _executor(session, store).run(url)
+
+        assert session.page.input_value("#full_name") == "Jordan Example"  # Y's value, never X's
+        assert [action.value for action in result.actions] == ["Jordan Example"]
+    finally:
+        server.shutdown()
