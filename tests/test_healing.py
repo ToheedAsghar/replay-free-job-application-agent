@@ -285,7 +285,7 @@ def test_hard_break_one_repair_row_rekeys_playbook_and_reruns_free(sessions, tmp
         family = _family_of(session, url)
         store = PlaybookStore(root=tmp_path / "store")
         store.save(_learned_full_name_playbook(family).build())
-        playbook_path = store.playbooks_dir / f"{family}.json"
+        playbook_path = store.playbook_path(family)
         before = playbook_path.read_bytes()
         assert store.load(family).step_for("Full name") is not None
 
@@ -352,7 +352,7 @@ def test_repair_locator_check_rejects_bad_selector_store_untouched(sessions, tmp
         family = _family_of(session, url)
         store = PlaybookStore(root=tmp_path / "store")
         store.save(_learned_full_name_playbook(family).build())
-        playbook_path = store.playbooks_dir / f"{family}.json"
+        playbook_path = store.playbook_path(family)
         pristine = playbook_path.read_bytes()
 
         # each case is a repair replacement the V1-analog locator check must refuse:
@@ -394,7 +394,7 @@ def test_repair_sibling_guard_rejects_wrong_element(sessions, tmp_path: Path, ca
         family = _family_of(session, url)
         store = PlaybookStore(root=tmp_path / "store")
         store.save(_learned_full_name_playbook(family).build())
-        playbook_path = store.playbooks_dir / f"{family}.json"
+        playbook_path = store.playbook_path(family)
         pristine = playbook_path.read_bytes()
 
         # the locator resolves to exactly one element — but NOT the matched entry's
@@ -488,7 +488,7 @@ def test_v6_repair_rejects_sensitive_target_and_filters_prompt(sessions, tmp_pat
         family = _family_of(session, url)
         store = PlaybookStore(root=tmp_path / "store")
         store.save(_learned_full_name_playbook(family).build())
-        playbook_path = store.playbooks_dir / f"{family}.json"
+        playbook_path = store.playbook_path(family)
         pristine = playbook_path.read_bytes()
 
         payloads: list[dict] = []
@@ -636,7 +636,7 @@ def test_t2_rejects_superset_step_mapping(sessions, tmp_path: Path) -> None:
         family = _family_of(session, url)
         store = PlaybookStore(root=tmp_path / "store")
         store.save(_superset_playbook(family).build())
-        playbook_path = store.playbooks_dir / f"{family}.json"
+        playbook_path = store.playbook_path(family)
         pristine = playbook_path.read_bytes()
 
         payloads: list[dict] = []
@@ -689,7 +689,7 @@ def test_t2_never_targets_t1_claimed_key(sessions, tmp_path: Path) -> None:
             verified=True,
         )
         store.save(builder.build())
-        playbook_path = store.playbooks_dir / f"{family}.json"
+        playbook_path = store.playbook_path(family)
         pristine = playbook_path.read_bytes()
         # T1 conditions: duplicate names (ambiguous anchor) + no label to re-locate by
         assert session.page.locator('[name="full_name"]').count() == 2
@@ -1028,7 +1028,7 @@ def test_failed_playbook_field_is_not_a_repair_target(sessions, tmp_path: Path) 
             verified=True,
         )
         store.save(builder.build())
-        playbook_path = store.playbooks_dir / f"{family}.json"
+        playbook_path = store.playbook_path(family)
         pristine = playbook_path.read_bytes()
 
         repair_calls: list[dict] = []
@@ -1210,7 +1210,7 @@ def test_duplicate_label_upload_with_empty_repair_fails_run_and_keeps_store(sess
         family = _family_of(session, url)
         store = PlaybookStore(root=tmp_path / "store")
         store.save(_learned_resume_playbook(family, _resume(tmp_path)).build())
-        playbook_path = store.playbooks_dir / f"{family}.json"
+        playbook_path = store.playbook_path(family)
         pristine = playbook_path.read_bytes()
 
         repair_calls: list[dict] = []

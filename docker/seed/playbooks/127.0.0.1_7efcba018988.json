@@ -1,0 +1,158 @@
+{
+  "ats_family": "127.0.0.1:7efcba018988",
+  "steps": [
+    {
+      "field": "Full name",
+      "action": "fill_text",
+      "value": "Jordan Example",
+      "strategies": [
+        {
+          "type": "css",
+          "selector": "[id=\"full_name\"]",
+          "successes": 1
+        },
+        {
+          "type": "role+label",
+          "selector": "//label[@for=\"full_name\"]/following::*[self::input or self::select or self::textarea][@id=\"full_name\"][1] | //label[@for=\"full_name\"]/preceding::*[self::input or self::select or self::textarea][@id=\"full_name\"][1] | //label[normalize-space()=\"Full name\"]/descendant::*[self::input or self::select or self::textarea] | //*[@aria-label=\"Full name\"]",
+          "successes": 0
+        },
+        {
+          "type": "name",
+          "selector": "[name=\"full_name\"]",
+          "successes": 0
+        },
+        {
+          "type": "xpath",
+          "selector": "//*[@id=\"full_name\"]",
+          "successes": 0
+        }
+      ]
+    },
+    {
+      "field": "Email",
+      "action": "fill_text",
+      "value": "jordan.example@example.com",
+      "strategies": [
+        {
+          "type": "css",
+          "selector": "[id=\"email\"]",
+          "successes": 1
+        },
+        {
+          "type": "role+label",
+          "selector": "//label[@for=\"email\"]/following::*[self::input or self::select or self::textarea][@id=\"email\"][1] | //label[@for=\"email\"]/preceding::*[self::input or self::select or self::textarea][@id=\"email\"][1] | //label[normalize-space()=\"Email\"]/descendant::*[self::input or self::select or self::textarea] | //*[@aria-label=\"Email\"]",
+          "successes": 0
+        },
+        {
+          "type": "name",
+          "selector": "[name=\"email\"]",
+          "successes": 0
+        },
+        {
+          "type": "xpath",
+          "selector": "//*[@id=\"email\"]",
+          "successes": 0
+        }
+      ]
+    },
+    {
+      "field": "Phone",
+      "action": "fill_text",
+      "value": "(555) 123-4567",
+      "strategies": [
+        {
+          "type": "css",
+          "selector": "[id=\"phone\"]",
+          "successes": 1
+        },
+        {
+          "type": "role+label",
+          "selector": "//label[@for=\"phone\"]/following::*[self::input or self::select or self::textarea][@id=\"phone\"][1] | //label[@for=\"phone\"]/preceding::*[self::input or self::select or self::textarea][@id=\"phone\"][1] | //label[normalize-space()=\"Phone\"]/descendant::*[self::input or self::select or self::textarea] | //*[@aria-label=\"Phone\"]",
+          "successes": 0
+        },
+        {
+          "type": "name",
+          "selector": "[name=\"phone\"]",
+          "successes": 0
+        },
+        {
+          "type": "xpath",
+          "selector": "//*[@id=\"phone\"]",
+          "successes": 0
+        }
+      ]
+    },
+    {
+      "field": "City",
+      "action": "fill_text",
+      "value": "Springfield",
+      "strategies": [
+        {
+          "type": "css",
+          "selector": "[id=\"city\"]",
+          "successes": 1
+        },
+        {
+          "type": "role+label",
+          "selector": "//label[@for=\"city\"]/following::*[self::input or self::select or self::textarea][@id=\"city\"][1] | //label[@for=\"city\"]/preceding::*[self::input or self::select or self::textarea][@id=\"city\"][1] | //label[normalize-space()=\"City\"]/descendant::*[self::input or self::select or self::textarea] | //*[@aria-label=\"City\"]",
+          "successes": 0
+        },
+        {
+          "type": "name",
+          "selector": "[name=\"city\"]",
+          "successes": 0
+        },
+        {
+          "type": "xpath",
+          "selector": "//*[@id=\"city\"]",
+          "successes": 0
+        }
+      ]
+    },
+    {
+      "field": "Resume",
+      "action": "upload_file",
+      "value": "test_data/resume.pdf",
+      "strategies": [
+        {
+          "type": "css",
+          "selector": "[id=\"resume\"]",
+          "successes": 1
+        },
+        {
+          "type": "role+label",
+          "selector": "//label[@for=\"resume\"]/following::*[self::input or self::select or self::textarea][@id=\"resume\"][1] | //label[@for=\"resume\"]/preceding::*[self::input or self::select or self::textarea][@id=\"resume\"][1] | //label[normalize-space()=\"Resume\"]/descendant::*[self::input or self::select or self::textarea] | //*[@aria-label=\"Resume\"]",
+          "successes": 0
+        },
+        {
+          "type": "name",
+          "selector": "[name=\"resume\"]",
+          "successes": 0
+        },
+        {
+          "type": "xpath",
+          "selector": "//*[@id=\"resume\"]",
+          "successes": 0
+        }
+      ]
+    },
+    {
+      "field": "Are you authorized to work in the United States?",
+      "action": "check",
+      "value": "Yes",
+      "strategies": [
+        {
+          "type": "name",
+          "selector": "[name=\"work_authorization\"]",
+          "successes": 1
+        },
+        {
+          "type": "role+label",
+          "selector": "//label[normalize-space()=\"Are you authorized to work in the United States?\"]/descendant::*[self::input or self::select or self::textarea] | //*[@aria-label=\"Are you authorized to work in the United States?\"]",
+          "successes": 0
+        }
+      ]
+    }
+  ],
+  "profile_id": "916919dbed72e6ef8ff007f9a14c3163fbb65e555e4368af04671ac255db7e33"
+}

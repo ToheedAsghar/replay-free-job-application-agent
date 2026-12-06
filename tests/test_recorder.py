@@ -329,3 +329,12 @@ def test_absorb_preserves_zero_success_candidates(tmp_path) -> None:
     assert email is not None
     assert {s.type for s in email.strategies} == {"css", "role+label", "name"}
     assert [s.type for s in email.strategies if s.successes >= 1] == ["css"]
+
+
+def test_playbook_file_name_has_no_colon_and_round_trips(tmp_path: Path) -> None:
+    """host:hash families are saved as host_hash.json (a colon breaks Windows checkouts) and still load by family."""
+    store = PlaybookStore(root=tmp_path)
+    saved = store.save(Playbook(ats_family="127.0.0.1:7efcba018988", steps=[]))
+    assert ":" not in saved.name
+    assert saved.name == "127.0.0.1_7efcba018988.json"
+    assert store.load("127.0.0.1:7efcba018988").ats_family == "127.0.0.1:7efcba018988"

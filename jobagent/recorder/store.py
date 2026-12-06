@@ -53,11 +53,12 @@ class PlaybookStore:
     def memory_dir(self) -> Path:
         return self.root / "memory"
 
-    def _playbook_path(self, ats_family: str) -> Path:
+    def playbook_path(self, ats_family: str) -> Path:
         """Resolve a family filename that cannot escape playbooks_dir (cf. V1's upload check)."""
         if not _SAFE_FAMILY.match(ats_family or ""):
             raise ValueError(f"invalid ats_family {ats_family!r}: expected a plain name without path separators")
-        path = (self.playbooks_dir / f"{ats_family}.json").resolve()
+        # ":" is not a legal filename character on Windows (host:hash families), so the file name uses "_"
+        path = (self.playbooks_dir / f"{ats_family.replace(':', '_')}.json").resolve()
         if not path.is_relative_to(self.playbooks_dir.resolve()):
             raise ValueError(f"invalid ats_family {ats_family!r}: escapes the playbooks directory")
         return path
@@ -66,13 +67,13 @@ class PlaybookStore:
         for step in playbook.steps:
             if not step.strategies or all(strategy.successes < 1 for strategy in step.strategies):
                 raise ValidationError("V5", f"refusing to persist unvalidated playbook step {step.field!r}")
-        path = self._playbook_path(playbook.ats_family)
+        path = self.playbook_path(playbook.ats_family)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(asdict(playbook), indent=2) + "\n", encoding="utf-8")
         return path
 
     def load(self, ats_family: str) -> Playbook | None:
-        path = self._playbook_path(ats_family)
+        path = self.playbook_path(ats_family)
         if not path.exists():
             return None
         return _playbook_from_dict(json.loads(path.read_text(encoding="utf-8")))
