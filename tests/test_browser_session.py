@@ -6,6 +6,7 @@ Local pages only; no real sites, no external network.
 from __future__ import annotations
 
 import threading
+import time
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -269,3 +270,76 @@ def test_start_failure_stops_playwright_and_reraises(monkeypatch) -> None:
         session.start()
     assert stopped["value"]
     assert session._playwright is None and session._browser is None
+
+
+# ── page settle (found on a real Greenhouse form at Checkpoint F) ──
+
+# The script resets every input once a slow request lands: a stand-in for a client app that finishes
+# starting up after the load event and re-renders the form, wiping anything typed before then.
+HYDRATING_PAGE = """<!doctype html><html><body><form>
+  <label for="first_name">First Name</label><input id="first_name">
+</form><script>
+  fetch('/slow.json').then(() => document.querySelectorAll('input').forEach(i => { i.value = ''; }));
+</script></body></html>"""
+# Polls forever: the network never goes quiet, so the settle wait must give up at its cap.
+POLLING_PAGE = """<!doctype html><html><body><input id="x"><script>
+  setInterval(() => fetch('/slow.json?' + Math.random()), 100);
+</script></body></html>"""
+
+
+@pytest.fixture
+def slow_site(tmp_path: Path):
+    class Handler(SimpleHTTPRequestHandler):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, directory=str(tmp_path), **kwargs)
+
+        def do_GET(self):  # noqa: N802 — http.server's naming
+            if self.path.startswith("/slow.json"):
+                time.sleep(0.4)
+                body = b"{}"
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            super().do_GET()
+
+        def log_message(self, *_args):
+            pass
+
+    (tmp_path / "hydrating.html").write_text(HYDRATING_PAGE, encoding="utf-8")
+    (tmp_path / "polling.html").write_text(POLLING_PAGE, encoding="utf-8")
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{server.server_address[1]}"
+    server.shutdown()
+
+
+def test_goto_itself_does_not_wait_for_the_page_to_settle(sessions, slow_site) -> None:
+    """Navigation stays plain: only the caller that fills at once (replay) pays for a settle."""
+    session = sessions(expected_domain="127.0.0.1")
+    session.goto(f"{slow_site}/hydrating.html")
+    session.page.fill("#first_name", "Jordan")
+    session.page.wait_for_timeout(800)
+    assert session.page.input_value("#first_name") == ""
+
+
+def test_settle_waits_for_a_late_startup_so_a_fill_after_it_survives(sessions, slow_site) -> None:
+    session = sessions(expected_domain="127.0.0.1")
+    session.goto(f"{slow_site}/hydrating.html")
+    session.settle()
+    session.page.fill("#first_name", "Jordan")
+    session.page.wait_for_timeout(800)  # the slow request landed 0.4 s after load, before the settle ended
+    assert session.page.input_value("#first_name") == "Jordan"
+
+
+def test_settle_is_capped_on_a_page_that_never_goes_quiet(sessions, slow_site, monkeypatch) -> None:
+    from jobagent.browser import session as session_module
+
+    monkeypatch.setattr(session_module, "SETTLE_TIMEOUT_MS", 1_000)
+    session = sessions(expected_domain="127.0.0.1")
+    session.goto(f"{slow_site}/polling.html")
+    started = time.perf_counter()
+    session.settle()  # must return, not raise
+    assert time.perf_counter() - started < 3

@@ -14,9 +14,15 @@ from pathlib import Path
 from typing import Any
 
 from playwright.sync_api import Page
+from playwright.sync_api import TimeoutError as PlaywrightTimeout
 
 from jobagent.browser.snapshot import take_snapshot
 from jobagent.validation.retry import assert_on_domain
+
+# A client-rendered form (Greenhouse) keeps starting up after the load event, then re-renders and wipes
+# anything typed before then (measured on a real form: about 3 s). settle() waits for the network to go
+# quiet, capped here because some pages poll forever. A bounded page-settle wait, never a retry.
+SETTLE_TIMEOUT_MS = 5_000
 
 SUBMIT_LIKE = re.compile(r"\b(submit|apply now|send application|final submit)\b", re.IGNORECASE)
 
@@ -135,6 +141,18 @@ class BrowserSession:
         self.check_domain()
         if self.break_hook is not None:
             self.break_hook(self.page)
+
+    def settle(self) -> None:
+        """Wait until the page's network has been quiet for 500 ms, at most SETTLE_TIMEOUT_MS.
+
+        Call it right after `goto`, before filling at once (replay). Playwright's network-idle state is
+        per navigation: once reached, a later call returns at once, so this cannot see a page that went
+        quiet and then reset — replay's final hold-and-re-read covers that.
+        """
+        try:
+            self.page.wait_for_load_state("networkidle", timeout=SETTLE_TIMEOUT_MS)
+        except PlaywrightTimeout:
+            pass  # a page that never goes quiet: carry on at the cap
 
     def click(self, selector: str) -> None:
         """Click a target; hard-block Submit-like controls unless allow_submit (mock path).
