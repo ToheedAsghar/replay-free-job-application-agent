@@ -96,3 +96,10 @@ One branch + one PR per concern, squash merge, user approval before every merge.
 - **Research doc (Task 30):** all 8 questions answered, no unmeasured slot left; exported to PDF with Chromium (A4, 11 pt, 20 mm margins) it is **5 pages** (page 5 about a quarter full), counted from the PDF, not estimated. Numbers come from this file and `docs/metrics.md`.
 
 - **Exit check:** pending — three-way metrics table, research doc measured numbers, README, Dockerfile smoke run, demo video, deliverable packaging.
+
+## Phase 5 — Honest gate, custom dropdowns, transfer
+
+- **Start:** 2026-12-07 (after Checkpoint I). Plan: `tasks/plan.md` Phase 5; tasks 32–39, checkpoints J–L in `tasks/todo.md`.
+- **Why:** a user run of `python -m jobagent.apply https://job-boards.greenhouse.io/affirm/jobs/8017286003 --relearn` (own profile, fill-only) logged `skipping 6 custom-dropdown field(s)` — Country, Pronouns, sponsorship in Canada, U.S. state or Canadian province, how did you first learn about Affirm, previously employed at Affirm, all marked required — and still printed `learn gate: ok=True` and, on replay, `success gate: ok=True`. Learn: 9 calls, 12,218 tokens, $0.001919 (run `edd7e90efdd4`). Every reported success on a form with a required custom dropdown is therefore too high; the size of that effect on the Phase 4 job set is Task 33.
+- **Decision 0 (open):** hold the submission and redo the package with the new numbers, or ship Phase 5 as a dated addendum. The Phase 4 numbers above stay as they were measured either way.
+- **Exit check:** pending.

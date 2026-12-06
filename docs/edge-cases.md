@@ -52,6 +52,11 @@ were skipped and logged, never offered to the LLM, and never failed the gate —
 skip behavior; native `<select role="combobox">` stays drivable
 (`::test_native_select_with_combobox_role_is_drivable`).
 
+**Phase 5 (2026-12-07):** the skip hid failures — a user run on Affirm 8017286003 skipped 6 *required*
+dropdowns and still passed both gates (`PHASES.md`, Phase 5). Tasks 32–37 make a required dropdown that
+is not filled fail the gate by name, then fill dropdowns by code from the profile and record/replay them
+(`tasks/plan.md`, Phase 5). This entry's status changes as those tasks land.
+
 ### 2. Searchable dropdowns — known limitation
 
 Type-to-filter comboboxes need input + wait-for-filter + option pick — not implemented.
