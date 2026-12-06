@@ -109,7 +109,7 @@ Context: tasks/plan.md · one branch + one PR per task · user approves every me
   - Deps: Tasks 23, 26, 27 · Scope: M
 
 ### Checkpoint H — comparison run (user present, PAID)
-- [ ] Measured per-run costs stated first and approved; three-way table from one full run; numbers in `PHASES.md`; user approves
+- [x] Measured per-run costs stated first and approved; three-way table from one full run; numbers in `PHASES.md`; user approves
 
 - [x] **Task 29: measure-snapshot-vs-full-page-tokens** — tokenizer count, no LLM calls · *needs: `tiktoken` OK*
   - Deps: Task 24 · Scope: S
