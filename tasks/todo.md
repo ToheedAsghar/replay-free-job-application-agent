@@ -94,7 +94,7 @@ Context: tasks/plan.md · one branch + one PR per task · user approves every me
   - Deps: decision · Scope: S–M
 
 ### Checkpoint G — known issues closed (user present)
-- [ ] Tasks 18–22 merged or dropped by you; open items resolved or moved to `docs/edge-cases.md`; Task 14 demo run once more (PAID, about $0.01)
+- [x] Tasks 18–22 merged or dropped by you; open items resolved or moved to `docs/edge-cases.md`; Task 14 demo run once more (PAID, about $0.01)
 
 ## Phase 4 — Compare and package
 - [x] **Task 23: add-baseline-b** — AI once per page, shared gate + meter (first to cut)
