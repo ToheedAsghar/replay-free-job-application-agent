@@ -103,9 +103,9 @@ Context: tasks/plan.md · one branch + one PR per task · user approves every me
   - Deps: none · Scope: S
 - [x] **Task 26: add-run-manifests-and-metrics-report** — manifests + `jobagent/metrics/report.py` (md + csv)
   - Deps: Task 23 · Scope: M
-- [ ] **Task 27: add-scenario-drivers-1-3** — self-asserting drivers; PAID on real forms
+- [x] **Task 27: add-scenario-drivers-1-3** (code done; real runs at Checkpoint H) — self-asserting drivers; PAID on real forms
   - Deps: Tasks 24, 26 · Scope: M
-- [ ] **Task 28: add-baseline-comparison-and-run-all** — `scenario5_baselines.py` + `run_all.sh` → `docs/metrics.md`; PAID
+- [x] **Task 28: add-baseline-comparison-and-run-all** (code done; paid run at Checkpoint H) — `scenario5_baselines.py` + `run_all.sh` → `docs/metrics.md`; PAID
   - Deps: Tasks 23, 26, 27 · Scope: M
 
 ### Checkpoint H — comparison run (user present, PAID)
