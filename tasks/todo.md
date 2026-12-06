@@ -135,7 +135,7 @@ Context: tasks/plan.md Phase 5 · stacked local branches (no `gh` on this machin
   - Deps: Task 34 · Scope: M
 - [x] **Task 36: record-and-replay-dropdowns** — learn records `select_option` on comboboxes; replay drives them at 0 calls and reads them in the settle hold; a new dropdown question on replay is answered from the profile first
   - Deps: Task 35 · Scope: M
-- [ ] **Task 37: ask-once-for-unknown-dropdowns** — at most one bounded call (question + live options ≤ 40 + standard/facts), the answer must be a live option or abstain (V1), saved only after read-back (V5); never for sensitive questions
+- [x] **Task 37: ask-once-for-unknown-dropdowns** — at most one bounded call (question + live options ≤ 40 + standard/facts/history), the answer must be a live option or abstain (V1), saved only after read-back (V5); never for sensitive questions
   - Deps: Task 36 · Scope: M
 
 ### Checkpoint J — dropdowns on the real form (user present; learn is PAID, about $0.002)

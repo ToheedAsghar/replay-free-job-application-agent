@@ -502,7 +502,7 @@ Checkpoint L (docs per Decision 0)
   - *Files:* `jobagent/replay/executor.py`, tests
   - *Scope:* M
 
-- [ ] **Task 37: `ask-once-for-unknown-dropdowns`** — a non-sensitive dropdown the profile cannot answer gets at most one call (question + live options, at most 40 + `standard` and `facts`); the reply is an exact live option or `null` (abstain), V1-checked, one V4 retry; learn records it after read-back (V5); replay saves it with the answer store so the next run is free. More than 40 options: fail by name, no call.
+- [x] **Task 37: `ask-once-for-unknown-dropdowns`** — a non-sensitive dropdown the profile cannot answer gets at most one call (question + live options, at most 40 + `standard`, `facts` and `history`); the reply is an exact live option or `null` (abstain), V1-checked, one V4 retry; learn records it after read-back (V5); replay saves it with the answer store so the next run is free. More than 40 options: fail by name, no call.
   - *Acceptance criteria:* [ ] one metered call then 0 on re-run; an invented option is rejected and never saved; a sensitive dropdown is never asked
   - *Files:* `jobagent/matcher/profile_answers.py` or a new `ask_option`, agents, executor, tests
   - *Scope:* M

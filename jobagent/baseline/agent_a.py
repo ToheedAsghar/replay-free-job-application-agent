@@ -386,6 +386,10 @@ class BaselineA:
         from jobagent.matcher.matcher import QuestionMatcher  # the matcher package imports this module: import late
 
         self.matcher = QuestionMatcher(profile=profile)  # V7 fact matching for dropdowns — code, never a model call
+        from jobagent.matcher.ask_option import make_ask_option
+
+        # Task 37: one bounded, metered call for a non-sensitive dropdown the profile cannot answer
+        self.ask_option = make_ask_option(client, profile, model=model)
 
     # ── prompting ────────────────────────────────────────────────────────
 
@@ -493,12 +497,14 @@ class BaselineA:
     # ── custom dropdowns: answered from the profile by code (Phase 5), never offered to the model ──
 
     def _fill_dropdowns(self, index: dict[str, dict[str, Any]], filled: dict[str, str], failed: set[str]) -> None:
-        """Fill each custom dropdown the profile answers (0 tokens); a required one it cannot fails by name.
+        """Fill each custom dropdown from the profile by code; ask once only where the profile has no answer.
 
         The profile answer comes from `profile_answers` (V6 sensitive values first, then fixed profile keys,
         then facts through the V7 matcher); the option is chosen by meaning among the LIVE options (V7, no
-        ties). A dropdown the profile cannot answer is left empty and reported by the gate — never guessed,
-        never sent to the model (Task 37 adds one bounded call for non-sensitive questions).
+        ties), 0 tokens. A sensitive question, or one the profile should answer but has no value for, is
+        never asked: it is left empty and named by the gate. A non-sensitive question the profile does not
+        hold — or answers with no single matching option — gets ONE bounded call (`ask_option`, Task 37):
+        the model picks a live option or abstains. A required dropdown left empty fails by name.
         """
         from jobagent.matcher.profile_answers import answer, choose_option  # imports this module: import late
 
@@ -509,19 +515,27 @@ class BaselineA:
             if key in filled or key in failed:
                 continue
             found = answer(key, self.profile, matcher=self.matcher)
-            if found is None or not found.values:
+            if found is not None and not found.values:
                 if entry.get("required"):
                     failed.add(key)
-                    logger.warning(
-                        "required dropdown %r: %s — left empty, reported by the gate",
-                        key,
-                        "the profile does not answer it" if found is None else f"no profile value ({found.source})",
-                    )
+                    logger.warning("required dropdown %r: no profile value (%s) — never asked", key, found.source)
                 continue
+            if found is None and not entry.get("required"):
+                continue  # an optional question the profile does not hold is left alone: no call for it
             try:
-                option = choose_option(found, combobox.options(self.session.page, entry, query=found.query), key)
+                options = combobox.options(self.session.page, entry, query=found.query if found else None)
+                option = choose_option(found, options, key) if found is not None else None
                 if option is None:
-                    raise ValidationError("V7", f"no live option means the profile's answer ({found.source})")
+                    # V6: only a non-sensitive question ever reaches the model
+                    sensitive = _sensitive_key(key) is not None or (
+                        found is not None and found.source.startswith("sensitive:")
+                    )
+                    if sensitive:
+                        raise ValidationError("V6", f"no live option means the profile's answer ({found.source})")
+                    self.guard.check_budget()  # V8: like any AI call
+                    option = self.ask_option(key, options, found.values[0] if found is not None else None)
+                    if option is None:
+                        raise ValidationError("V1", "the model abstained: the profile does not answer this question")
                 self._execute_and_verify({"action": "select_option", "field": key, "value": option}, entry)
             except RunLimitExceeded:
                 raise
@@ -531,7 +545,7 @@ class BaselineA:
                     failed.add(key)
                 continue
             filled[key] = option
-            logger.info("step: select_option field=%r (dropdown, from %s)", key, found.source)
+            logger.info("step: select_option field=%r (dropdown, %s)", key, found.source if found else "asked once")
             self.guard.note_action()
 
     # ── one validated step ───────────────────────────────────────────────

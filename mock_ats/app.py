@@ -74,9 +74,9 @@ def get_form() -> str:
 
 
 @app.get("/dropdowns", response_class=HTMLResponse)
-def get_dropdowns() -> str:
+def get_dropdowns(extra: int = 0) -> str:
     """Phase 5 fixture: react-select-style custom dropdowns (fill-only; nothing is posted)."""
-    return dropdowns_html()
+    return dropdowns_html(extra=bool(extra))
 
 
 @app.post("/")

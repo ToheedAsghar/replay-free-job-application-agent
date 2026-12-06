@@ -162,10 +162,20 @@ window.__picked = state;
 """
 
 
-def dropdowns_html() -> str:
+# `?extra=1` adds a required question no profile key covers (the real Robinhood wording): Task 37's one call
+EXTRA = {
+    "id": "question_office",
+    "label": "What is your preferred office location?",
+    "required": True,
+    "options": ["New York, NY", "Menlo Park, CA", "Remote"],
+}
+
+
+def dropdowns_html(extra: bool = False) -> str:
     """The fixture page: a text field, the dropdowns, a hidden phone-widget list, a Submit button."""
-    fields = "".join(_dropdown_html(spec) for spec in DROPDOWNS)
-    script = _SCRIPT.replace("__SPECS__", json.dumps(DROPDOWNS))
+    specs = [*DROPDOWNS, EXTRA] if extra else DROPDOWNS
+    fields = "".join(_dropdown_html(spec) for spec in specs)
+    script = _SCRIPT.replace("__SPECS__", json.dumps(specs))
     return f"""<!doctype html>
 <html lang="en">
 <head><meta charset="utf-8"><title>Senior Engineer — Acme</title></head>

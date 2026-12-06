@@ -25,7 +25,9 @@ from uuid import uuid4
 from jobagent.browser.session import BrowserSession
 from jobagent.config import ProfileError, load_profile
 from jobagent.healing import make_repair
+from jobagent.llm.client import LLMClient
 from jobagent.llm.meter import Meter
+from jobagent.matcher.ask_option import make_ask_option
 from jobagent.metrics.manifest import append_manifest, manifest_path_for
 from jobagent.recorder import PlaybookStore
 from jobagent.replay.runner import make_ask, print_result, replay_once
@@ -57,6 +59,7 @@ def main(argv: list[str] | None = None) -> int:
     run_id = uuid4().hex[:12]
     meter = Meter()
     ask = None if args.no_ask else make_ask(run_id, meter, profile)
+    ask_option = None if args.no_ask else make_ask_option(LLMClient(meter=meter, run_id=run_id), profile)
 
     results = []
     started = time.perf_counter()
@@ -73,6 +76,7 @@ def main(argv: list[str] | None = None) -> int:
                 ask=ask,
                 repair=make_repair(run_id=run_id, meter=meter),
                 family=args.family,
+                ask_option=ask_option,
             )
         results.append(result)
         print(f"--- replay run {attempt} (ats_family: {result.ats_family}) ---")
