@@ -24,6 +24,7 @@ from jobagent.llm.meter import Meter
 from jobagent.matcher import QuestionMatcher, QuestionResolver
 from jobagent.recorder import PlaybookBuilder, PlaybookStore, ats_family
 from jobagent.replay import __main__ as replay_cli
+from jobagent.replay import runner
 from jobagent.replay.executor import ReplayExecutor
 from jobagent.replay.templates import FreeTextTemplates
 
@@ -87,7 +88,7 @@ SUBMIT = json.dumps({"action": "click", "field": "Submit application"})
 def test_ask_prompt_names_only_the_resume_file(profile_path: Path) -> None:
     profile = config.load_profile(profile_path)
     resume = profile["standard"]["resume_path"]
-    content = replay_cli._ask_messages("Anything else?", profile, feedback=f"V1: upload file missing: {resume!r}")[0][
+    content = runner._ask_messages("Anything else?", profile, feedback=f"V1: upload file missing: {resume!r}")[0][
         "content"
     ]
     assert '"resume_path": "resume.pdf"' in content

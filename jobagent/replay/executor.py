@@ -793,6 +793,8 @@ class ReplayExecutor:
                 continue
             kind = entry["kind"]
             answer = self.templates.answer_for(key, self.context) if kind == "text" else None
+            if answer is None and kind == "text" and self.templates.matches(key):
+                continue  # needs the role/company: left unfilled and reported — never matched, asked, or saved
             source = "template"
             if answer is None and self.matcher is not None:
                 if self.guard is not None:

@@ -13,7 +13,7 @@ or mechanism. Nothing is marked handled or tested without a real pointer; gaps s
 Table qualifier **(unit guard)** — covered by unit tests of the V2/V4 validation primitives; the
 end-to-end procedure belongs to a later task (entries 3 and 10 say which).
 
-Last updated: 2026-12-05 (after Task 13 — the broken-page break surface; Phase 1 exit check was 2026-12-02).
+Last updated: 2026-12-06 (after Task 16 — free text owned by a template; earlier: Task 13, the broken-page break surface; Phase 1 exit check was 2026-12-02).
 
 ## Status at a glance
 
@@ -33,6 +33,7 @@ Last updated: 2026-12-05 (after Task 13 — the broken-page break surface; Phase
 | 12 | Duplicate-label uploads (resume vs cover letter) | tested |
 | 13 | Consent checkbox answered by the AI | known limitation |
 | 14 | Drifted optional sensitive fields not refilled | known limitation |
+| 15 | Company-specific free text learned on another company | tested |
 
 ## Entries
 
@@ -203,3 +204,15 @@ helper (see entry). Entry **12** (duplicate-label uploads) is **tested**. Entrie
 refilled) are known limitations. This section
 must shrink — or each entry must gain a real pointer — as later tasks land; do not upgrade a
 status without a test or mechanism to cite.
+
+### 15. Company-specific free text learned on another company — tested
+
+A learn run knows no company or role, so the AI filled the "why this company" template with the
+literal words ("excited about the role at company"), and replay would have typed that into every
+company's form in the family. Free text that a profile template owns is now never recorded in a
+playbook, never asked of the AI, and never saved as an answer: replay renders the template with the
+page's role and company (or `--role` / `--company`) and leaves the field empty, reported as
+unfilled, when either is missing. Tests: `tests/test_baseline_a.py::test_baseline_a_does_not_record_free_text_the_templates_answer`,
+`tests/test_replay.py::test_template_question_without_context_stays_unfilled_and_is_never_asked`,
+`tests/test_apply.py::test_mock_path_learns_fill_only_replays_and_submits_once`.
+Other free text the AI wrote for a question no template owns is still replayed as learned.
