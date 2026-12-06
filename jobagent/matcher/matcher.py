@@ -25,6 +25,40 @@ _FACT_GUARDS: dict[str, tuple[str, ...]] = {
     "sponsorship_needed": ("sponsorship", "visa"),
     "veteran_status": ("veteran", "military"),
     "willing_to_relocate": ("relocate", "relocation"),
+    "current_employer": ("employer", "current company", "most recent company"),
+}
+
+# words that turn a question ABOUT a fact's subject into a different question: "most recent
+# company website" is not "most recent company". A fact never claims a question carrying one.
+_FACT_QUALIFIERS: dict[str, frozenset[str]] = {
+    "current_employer": frozenset(
+        {
+            "website",
+            "url",
+            "address",
+            "phone",
+            "email",
+            "size",
+            "years",
+            "year",
+            "months",
+            "duration",
+            "length",
+            "date",
+            "start",
+            "end",
+            "title",
+            "role",
+            "salary",
+            "location",
+            "city",
+            "industry",
+            "reference",
+            "manager",
+            "supervisor",
+            "contact",
+        }
+    ),
 }
 
 
@@ -57,8 +91,12 @@ def _guard_facts(text: str) -> frozenset[str]:
 
 
 def _guard_blocked(question: str, target_fact: str) -> bool:
-    """True when the question carries ANOTHER fact's guard words (V7 cross-pair rejection)."""
-    return bool(_guard_facts(question) - {target_fact})
+    """True when the question carries ANOTHER fact's guard words (V7 cross-pair rejection),
+    or a qualifier word that makes it a different question about the same subject."""
+    if _guard_facts(question) - {target_fact}:
+        return True
+    qualifiers = _FACT_QUALIFIERS.get(target_fact, frozenset())
+    return bool(qualifiers & set(normalize(question).split()))
 
 
 class QuestionMatcher:

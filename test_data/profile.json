@@ -25,6 +25,18 @@
         "sponsorship needed"
       ]
     },
+    "current_employer": {
+      "value": "Acme Corp",
+      "accepted_wordings": [
+        "current company",
+        "current employer",
+        "what is your current employer",
+        "what is your current company",
+        "current or most recent employer",
+        "most recent employer",
+        "most recent company"
+      ]
+    },
     "willing_to_relocate": {
       "value": "Yes",
       "accepted_wordings": [
