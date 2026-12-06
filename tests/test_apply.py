@@ -292,7 +292,7 @@ def mock_url():
     mock_app.state.submissions.clear()
 
 
-def test_mock_path_learns_fill_only_replays_and_submits_once(tmp_path: Path, mock_url: str, llm, capsys) -> None:
+def _mock_learn_script() -> list[str]:
     resume = str(config.TEST_PROFILE_PATH.parent / "resume.pdf")
     question = "Are you authorized to work in the United States?"
     fills = [
@@ -304,14 +304,33 @@ def test_mock_path_learns_fill_only_replays_and_submits_once(tmp_path: Path, moc
         ("check", question, "Yes"),
         ("fill_text", "Why do you want to work here?", "Because."),
     ]
-    llm.script = [json.dumps({"action": a, "field": f, "value": v}) for a, f, v in fills]
-    llm.script.append(json.dumps({"action": "click", "field": "Submit application"}))
+    script = [json.dumps({"action": a, "field": f, "value": v}) for a, f, v in fills]
+    return [*script, json.dumps({"action": "click", "field": "Submit application"})]
 
-    assert _run(mock_url, tmp_path / "store", "--mock") == 0
+
+def test_mock_path_learns_fill_only_replays_and_submits_once(tmp_path: Path, mock_url: str, llm, capsys) -> None:
+    llm.script = _mock_learn_script()
+
+    company = ["--company", "Globex"]  # the mock page names no company; the free-text answer needs one
+    assert _run(mock_url, tmp_path / "store", "--mock", *company) == 0
     assert len(mock_app.state.submissions) == 1  # learn is fill-only; only the replay submits
-    assert "success gate: ok=True" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "success gate: ok=True" in out
+    assert "join Globex" in mock_app.state.submissions[0]["why_this_role"]  # the template, not the learned text
+    assert "Because." not in next((tmp_path / "store" / "playbooks").glob("*.json")).read_text()
 
     # second run, same family: zero learn calls, one more POST
-    assert _run(mock_url, tmp_path / "store", "--mock") == 0
+    assert _run(mock_url, tmp_path / "store", "--mock", *company) == 0
     assert llm.learns == 1
     assert len(mock_app.state.submissions) == 2
+
+
+def test_missing_company_leaves_the_text_empty_and_says_what_to_pass(
+    tmp_path: Path, mock_url: str, llm, capsys
+) -> None:
+    llm.script = _mock_learn_script()
+    assert _run(mock_url, tmp_path / "store", "--mock") == 1
+    out = capsys.readouterr().out
+    assert "UNFILLED: Why do you want to work here?" in out
+    assert "--company" in out
+    assert mock_app.state.submissions == []  # nothing is submitted with an empty required answer

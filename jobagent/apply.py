@@ -197,6 +197,12 @@ def main(argv: list[str] | None = None) -> int:
     if gate is not None:
         print(f"success gate: ok={gate.ok} failed_checks={list(gate.failed_checks)}")
     if gate is None or not gate.ok:
+        missing = [name for name, value in context.items() if not value]
+        if missing:
+            print(
+                "role/company not found: a free-text answer is left empty without them — pass "
+                + " and ".join(f"--{n}" for n in missing)
+            )
         print("stopped — nothing is learned again automatically; run with --relearn to learn this form again (paid)")
         return 1
     return 0

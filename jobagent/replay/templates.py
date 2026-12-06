@@ -25,21 +25,35 @@ class FreeTextTemplates:
     def __init__(self, templates: Mapping[str, str]) -> None:
         self._templates = dict(templates)
 
+    def _template_for(self, question: str) -> str | None:
+        normalized = " ".join(question.casefold().split())
+        for key, template in self._templates.items():
+            markers = _QUESTION_MARKERS.get(key, (key.replace("_", " "),))
+            if any(marker in normalized for marker in markers):
+                return template
+        return None
+
+    def matches(self, question: str) -> bool:
+        """True when a template owns this question — whatever the context holds.
+
+        Such an answer depends on the company and role, so it is never learned into
+        a playbook, asked of the AI, or saved: it is rendered fresh each run, or left empty.
+        """
+        return self._template_for(question) is not None
+
     def answer_for(self, question: str, context: Mapping[str, str] | None = None) -> str | None:
         """Render the template for `question`, or None when no marker matches or
         a placeholder (role/company) is missing from the context — the caller then
         reports the field honestly instead of writing a broken string."""
-        normalized = " ".join(question.casefold().split())
+        template = self._template_for(question)
+        if template is None:
+            return None
         values = dict(context or {})
-        for key, template in self._templates.items():
-            markers = _QUESTION_MARKERS.get(key, (key.replace("_", " "),))
-            if any(marker in normalized for marker in markers):
-                used = {name for _, name, _, _ in Formatter().parse(template) if name}
-                # a blank/missing placeholder would render a broken sentence — decline
-                if any(not str(values.get(name, "")).strip() for name in used):
-                    return None
-                try:
-                    return template.format(**values)
-                except KeyError:
-                    return None
-        return None
+        used = {name for _, name, _, _ in Formatter().parse(template) if name}
+        # a blank/missing placeholder would render a broken sentence — decline
+        if any(not str(values.get(name, "")).strip() for name in used):
+            return None
+        try:
+            return template.format(**values)
+        except KeyError:
+            return None

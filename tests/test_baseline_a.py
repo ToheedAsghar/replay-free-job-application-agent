@@ -1153,3 +1153,18 @@ def test_failed_run_does_not_overwrite_a_working_playbook(
     )
     assert code == 1
     assert seeded.read_bytes() == before  # untouched
+
+
+def test_baseline_a_does_not_record_free_text_the_templates_answer(tmp_path: Path, mock_url: str) -> None:
+    """The learn run has no role or company, so its text for such a question must never be replayed."""
+    from jobagent.recorder import PlaybookBuilder
+
+    builder = PlaybookBuilder("greenhouse")
+    client, _ = _script_client(tmp_path, "no-template-text", _happy_script())
+    with BrowserSession(expected_domain="127.0.0.1", allow_submit=True) as session:
+        agent = _agent(client, session, "no-template-text")
+        agent.builder = builder
+        assert agent.run(mock_url).ok
+    fields = {step.field for step in builder.build().steps}
+    assert "Why do you want to work here?" not in fields
+    assert {"Full name", "Resume"} <= fields  # everything else is still learned

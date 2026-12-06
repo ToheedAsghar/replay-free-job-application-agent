@@ -916,3 +916,38 @@ def test_learned_playbook_transfers_across_companies(tmp_path: Path, sessions) -
     assert session.page.input_value("#beta") == "Jordan Example"
     server_a.shutdown()
     server_b.shutdown()
+
+
+# ── free text the templates can answer is never learned, asked, or saved ──
+
+
+def test_templates_know_which_questions_they_own() -> None:
+    templates = _templates()
+    assert templates.matches("Why do you want to work here?")
+    assert templates.matches("Cover letter")
+    assert not templates.matches("Describe your greatest weakness")
+
+
+def test_template_question_without_context_stays_unfilled_and_is_never_asked(
+    sessions, form_url: str, store_with_playbook: tuple[PlaybookStore, str]
+) -> None:
+    store, _ = store_with_playbook
+    asked: list[str] = []
+
+    def ask(question: str) -> str:
+        asked.append(question)
+        return "an invented answer"
+
+    session = sessions(expected_domain="127.0.0.1")
+    executor = ReplayExecutor(
+        session=session,
+        store=store,
+        templates=_templates(),
+        profile=load_profile(TEST_PROFILE_PATH),
+        context={"role": "", "company": ""},
+        matcher=lambda question: "Blue" if "favorite color" in question.casefold() else None,
+        ask_matcher=ask,
+    )
+    result = executor.run(form_url)
+    assert "Why do you want to work here?" in result.unfilled
+    assert asked == []  # a wrong company name must never be invented or saved

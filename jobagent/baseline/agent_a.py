@@ -319,6 +319,9 @@ class BaselineA:
         self.run_id = run_id or uuid4().hex[:12]
         self.max_steps = max_steps
         self.resume = profile_resume(profile)
+        from jobagent.replay.templates import FreeTextTemplates  # replay imports this module: import late
+
+        self.templates = FreeTextTemplates(profile.get("templates", {}))  # their questions are never recorded
         if allowed_uploads is None:
             allowed_uploads = [self.resume] if self.resume is not None else []
         self.allowed_uploads = list(allowed_uploads)
@@ -545,7 +548,7 @@ class BaselineA:
         else:
             raise ValueError(f"unknown action {at!r}")
         # learn-once seam: only verified actions are recorded (V5)
-        if self.builder is not None and action["action"] != "click":
+        if self.builder is not None and action["action"] != "click" and not self.templates.matches(action["field"]):
             raw_value = str(action.get("value") or "")
             # radios record the portable LABEL (Company B may use value="true" for "Yes")
             record_value = _radio_label(entry, raw_value) if entry["kind"] == "radio" else raw_value
