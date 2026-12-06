@@ -156,3 +156,27 @@ def test_report_is_deterministic(tmp_path: Path) -> None:
     _manifest(mans, agent="baseline_a", job=JOB_1, run_id="a1", ok=True)
     first = report.to_markdown(report.build(tokens_path=tokens, manifest_path=mans))
     assert first == report.to_markdown(report.build(tokens_path=tokens, manifest_path=mans))
+
+
+def test_runs_dir_env_moves_both_logs_together(tmp_path: Path) -> None:
+    """The comparison run keeps its own clean logs: one env var moves tokens.jsonl and manifests.jsonl."""
+    import os
+    import subprocess
+    import sys
+
+    code = (
+        "from jobagent.llm.meter import DEFAULT_METER_PATH;"
+        "from jobagent.metrics.manifest import DEFAULT_MANIFEST_PATH;"
+        "print(DEFAULT_METER_PATH);print(DEFAULT_MANIFEST_PATH)"
+    )
+    env = {**os.environ, "JOBAGENT_RUNS_DIR": str(tmp_path / "cmp")}
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env, check=True)
+    assert out.stdout.split() == [str(tmp_path / "cmp" / "tokens.jsonl"), str(tmp_path / "cmp" / "manifests.jsonl")]
+    default = subprocess.run(
+        [sys.executable, "-c", code],
+        capture_output=True,
+        text=True,
+        env={k: v for k, v in os.environ.items() if k != "JOBAGENT_RUNS_DIR"},
+        check=True,
+    )
+    assert default.stdout.split()[0].endswith("storage/runs/tokens.jsonl")

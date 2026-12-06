@@ -12,9 +12,9 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from jobagent.config import REPO_ROOT
+from jobagent.llm.meter import RUNS_DIR
 
-DEFAULT_MANIFEST_PATH = REPO_ROOT / "storage" / "runs" / "manifests.jsonl"
+DEFAULT_MANIFEST_PATH = RUNS_DIR / "manifests.jsonl"
 AGENTS = ("baseline_a", "baseline_b", "ours")  # AI every step · AI once per page · learn once
 
 
