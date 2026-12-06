@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
 from test_baseline_a import (  # noqa: F401 — fixtures + helpers shared with the Baseline A suite
     WORK_AUTH_QUESTION,
     _happy_script,
@@ -193,3 +194,32 @@ def test_the_click_from_the_first_reply_survives_a_corrected_only_retry(tmp_path
     assert gate.ok, gate.failed_checks
     assert len(mock_app.state.submissions) == 1
     assert sdk.chat.completions.create.call_count == 2
+
+
+def test_a_required_field_the_model_left_out_spends_the_one_retry(tmp_path: Path, mock_url: str) -> None:
+    """The first reply raises no error but omits City; the single V4 retry must ask for it."""
+    actions = [json.loads(a) for a in _happy_script()]
+    omitted = [a for a in actions if a.get("field") != "City"]
+    client, sdk = _script_client(
+        tmp_path,
+        "b-omit",
+        [_page_reply(omitted), _page_reply([{"action": "fill_text", "field": "City", "value": "Springfield"}])],
+    )
+    with BrowserSession(expected_domain="127.0.0.1", allow_submit=True) as session:
+        gate = _agent(client, session, "b-omit").run(mock_url)
+    assert gate.ok, gate.failed_checks
+    assert sdk.chat.completions.create.call_count == 2
+    assert "city" in json.dumps(sdk.chat.completions.create.call_args_list[1].kwargs["messages"]).lower()
+    assert len(mock_app.state.submissions) == 1
+
+
+@pytest.mark.parametrize("module", ["jobagent.baseline.agent_a", "jobagent.baseline.agent_b"])
+def test_mock_is_refused_on_a_non_local_url(module: str, capsys) -> None:
+    """--mock turns the hard Submit block off: it must only ever be accepted on localhost."""
+    import importlib
+
+    main = importlib.import_module(module).main
+    with pytest.raises(SystemExit) as exc:
+        main(["https://job-boards.greenhouse.io/x/jobs/1", "--mock", "--profile", str(config.TEST_PROFILE_PATH)])
+    assert exc.value.code == 2
+    assert "localhost" in capsys.readouterr().err

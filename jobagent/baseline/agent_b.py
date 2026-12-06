@@ -31,7 +31,7 @@ from jobagent.baseline.agent_a import (
     build_field_index,
     mock_post_received,
 )
-from jobagent.browser.session import SUBMIT_LIKE, BrowserSession, SubmitBlockedError
+from jobagent.browser.session import SUBMIT_LIKE, BrowserSession, SubmitBlockedError, is_local_host
 from jobagent.config import ProfileError, hide_local_paths, llm_profile, load_profile
 from jobagent.llm.client import LLMClient
 from jobagent.llm.meter import Meter
@@ -175,6 +175,7 @@ class BaselineB(BaselineA):
                     last_url = self.session.page.url
                 if not (_has_drivable(index) or filled):
                     break  # nothing on this page the agent can drive
+                page_required = [k for k in keys if index[k]["required"] and index[k]["kind"] != "button"]
                 clicks: list[dict[str, Any]] = []
                 errors: dict[str, str] = {}
                 feedback: str | None = None
@@ -193,13 +194,14 @@ class BaselineB(BaselineA):
                             clicks.append(click)
                         elif error:
                             errors[error.split(":", 1)[0]] = error
+                    if not errors:  # a reply with no bad action can still have left a required field out (V2)
+                        errors = {k: f"{k}: {p}" for k, p in self._final_problems(index, filled, page_required).items()}
                     if not errors:
                         break
                     feedback = "; ".join(errors.values())
                 for field, error in errors.items():
                     logger.warning("field-fail (V4): %s", error)
                 # verify against the profile BEFORE a click replaces the page
-                page_required = [k for k in keys if index[k]["required"] and index[k]["kind"] != "button"]
                 pages_ok = pages_ok and not self._final_problems(index, filled, page_required)
                 stop = False
                 advanced = False
@@ -245,6 +247,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--model", default="gpt-4o-mini")
     parser.add_argument("--profile", default=None, help="profile JSON (default: ~/.jobagent/profile.json)")
     args = parser.parse_args(argv)
+    if args.mock and not is_local_host(urlparse(args.url).hostname or ""):
+        parser.error("--mock clicks Submit, so it is allowed on localhost only")
     try:
         profile = load_profile(args.profile)
     except ProfileError as exc:

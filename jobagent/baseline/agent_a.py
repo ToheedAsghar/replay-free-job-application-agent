@@ -32,7 +32,7 @@ from jobagent.browser.dom import kind_for as _kind_for_impl
 from jobagent.browser.dom import radio_label as _radio_label
 from jobagent.browser.dom import read_field
 from jobagent.browser.dom import resolve_radio_value as _resolve_radio_value
-from jobagent.browser.session import SUBMIT_LIKE, BrowserSession, SubmitBlockedError
+from jobagent.browser.session import SUBMIT_LIKE, BrowserSession, SubmitBlockedError, is_local_host
 from jobagent.config import (
     ProfileError,
     hide_local_paths,
@@ -789,6 +789,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--store-root", default=None, help="playbook/answer store root (default: storage/)")
     parser.add_argument("--profile", default=None, help="profile JSON (default: ~/.jobagent/profile.json)")
     args = parser.parse_args(argv)
+    if args.mock and not is_local_host(urlparse(args.url).hostname or ""):
+        parser.error("--mock clicks Submit, so it is allowed on localhost only")
     try:
         profile = load_profile(args.profile)
     except ProfileError as exc:
