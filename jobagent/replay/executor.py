@@ -200,7 +200,7 @@ class ReplayExecutor:
             page.wait_for_timeout(100)
             waited += 100
 
-    def _unheld(
+    def _wiped_after_hold(
         self, actions: list[ReplayAction], index: dict[str, dict[str, Any]]
     ) -> list[tuple[ReplayAction, Exception]]:
         """Hold HOLD_MS, then re-read every filled field: the ones the page did not keep, with the error."""
@@ -920,7 +920,7 @@ class ReplayExecutor:
         # (auto-fill after an upload; a client app that re-renders after it went quiet). A field the page
         # cleared is re-filled ONCE from the same value (no model call, uploads first), then held and re-read;
         # what is still wrong fails honestly. A bounded page-settle step, never a retry of an AI answer (V4).
-        wiped = self._unheld(actions, index)
+        wiped = self._wiped_after_hold(actions, index)
         if wiped:
             for action, _exc in sorted(wiped, key=lambda pair: pair[0].action != "upload_file"):
                 entry = index[action.field]
@@ -931,7 +931,7 @@ class ReplayExecutor:
                     raise
                 except Exception as exc:  # noqa: BLE001 — reported by the re-read below
                     logger.warning("re-fill of %r failed: %s", action.field, exc)
-            wiped = self._unheld(actions, index)
+            wiped = self._wiped_after_hold(actions, index)
         for action, exc in wiped:
             logger.warning("final read-back failed for %r: %s", action.field, exc)
             failed.append(f"{action.field}: final read-back failed — {exc}")

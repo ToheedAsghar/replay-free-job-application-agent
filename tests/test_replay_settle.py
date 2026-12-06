@@ -29,8 +29,14 @@ WIPE = "document.querySelectorAll('input').forEach(i => { i.value = ''; })"
 PAGES = {
     # startup ends with a slow request, 0.4 s after load
     "startup.html": f"fetch('/slow.json').then(() => {WIPE});",
-    # no network at all: the page goes quiet, THEN resets once (the settle wait cannot see this)
-    "quiet_then_reset.html": f"setTimeout(() => {WIPE}, 700);",
+    # no network at all: the page is quiet, and resets once, 100 ms after the FIRST fill it receives (the settle
+    # wait cannot see this). Keyed to the fill, not the clock, so a slow machine cannot make it flaky.
+    "quiet_then_reset.html": (
+        "let wiped = false;"
+        "document.addEventListener('input', () => { if (!wiped) { wiped = true; setTimeout(() => {"
+        f"{WIPE}"
+        "}, 100); } });"
+    ),
     # keeps clearing the field: it can never stay filled
     "keeps_wiping.html": f"setInterval(() => {WIPE}, 100);",
 }
