@@ -237,3 +237,35 @@ def test_an_unfillable_sensitive_field_never_reaches_the_retry_prompt(tmp_path: 
     for call in sdk.chat.completions.create.call_args_list:
         assert "How did you hear" not in json.dumps(call.kwargs["messages"])
     assert sdk.chat.completions.create.call_count == 1  # no retry is spent on a field the model cannot fill
+
+
+def test_b_required_custom_dropdown_left_empty_fails_the_gate_by_name(tmp_path: Path) -> None:
+    """Phase 5: Baseline B shares the honest gate — a required combobox nobody filled fails by name."""
+    from test_baseline_a import _serve
+
+    server, url = _serve(
+        tmp_path,
+        """<!doctype html><html><body><form>
+      <label for="email">Email</label>
+      <input id="email" name="email" type="text" aria-required="true">
+      <label for="state">Which state do you reside in?</label>
+      <input id="state" role="combobox" aria-haspopup="list" aria-required="true" type="text">
+      <button type="submit">Submit application</button>
+    </form></body></html>""",
+    )
+    try:
+        reply = _page_reply(
+            [
+                {"action": "fill_text", "field": "Email", "value": "jordan.example@example.com"},
+                {"action": "click", "field": "Submit application"},
+            ]
+        )
+        client, sdk = _script_client(tmp_path, "b-combobox", [reply])
+        with BrowserSession(expected_domain="127.0.0.1", allow_submit=False) as session:
+            gate = _agent(client, session, "b-combobox").run(url)
+        assert not gate.ok
+        assert "field:Which state do you reside in?" in gate.failed_checks
+        assert sdk.chat.completions.create.call_count == 1  # never fed back to the model as "fix this"
+        assert "Which state do you reside in?" not in json.dumps(sdk.chat.completions.create.call_args.kwargs)
+    finally:
+        server.shutdown()

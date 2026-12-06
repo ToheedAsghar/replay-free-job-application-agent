@@ -174,7 +174,7 @@ def test_baseline_a_gate_fails_when_llm_puts_wrong_value_in_a_field(tmp_path: Pa
         gate = _agent(client, session, run_id).run(mock_url)
     # everything else succeeded — only the profile-correctness check fails
     assert not gate.ok
-    assert gate.failed_checks == ("required_fields_correct",)
+    assert gate.failed_checks == ("required_fields_correct", "field:City")  # the wrong field is named
 
 
 def test_baseline_a_v4_retries_once_on_invalid_llm_json_then_succeeds(tmp_path: Path, mock_url: str) -> None:
@@ -692,22 +692,28 @@ def test_baseline_a_fails_gate_when_aria_required_field_is_empty(tmp_path: Path)
         server.shutdown()
 
 
-def test_baseline_a_skips_custom_dropdown_combobox_fields(tmp_path: Path) -> None:
-    """react-select comboboxes can't be driven yet (edge case #1) — skipped, never gate-failing."""
-    page = """<!doctype html><html><body><form>
+def _serve(tmp_path: Path, page: str) -> tuple[ThreadingHTTPServer, str]:
+    (tmp_path / "index.html").write_text(page, encoding="utf-8")
+    handler = partial(SimpleHTTPRequestHandler, directory=str(tmp_path))
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server, f"http://127.0.0.1:{server.server_address[1]}/index.html"
+
+
+def test_baseline_a_required_custom_dropdown_left_empty_fails_the_gate_by_name(tmp_path: Path) -> None:
+    """Phase 5: a required react-select combobox nobody filled is a named gate failure, never a skip."""
+    server, url = _serve(
+        tmp_path,
+        """<!doctype html><html><body><form>
       <label for="email">Email</label>
       <input id="email" name="email" type="text" aria-required="true">
       <label for="auth">Are you authorized to work in the U.S.?</label>
       <input id="auth" role="combobox" aria-haspopup="list" aria-required="true" type="text">
       <button type="submit">Submit application</button>
-    </form></body></html>"""
-    (tmp_path / "index.html").write_text(page, encoding="utf-8")
-    handler = partial(SimpleHTTPRequestHandler, directory=str(tmp_path))
-    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    url = f"http://127.0.0.1:{server.server_address[1]}/index.html"
+    </form></body></html>""",
+    )
     try:
-        run_id = "combobox-skip"
+        run_id = "combobox-required"
         script = [
             json.dumps({"action": "fill_text", "field": "Email", "value": "jordan.example@example.com"}),
             json.dumps({"action": "click", "field": "Submit application"}),
@@ -715,8 +721,39 @@ def test_baseline_a_skips_custom_dropdown_combobox_fields(tmp_path: Path) -> Non
         client, sdk = _script_client(tmp_path, run_id, script)
         with BrowserSession(expected_domain="127.0.0.1", allow_submit=False) as session:
             gate = _agent(client, session, run_id).run(url)
-        # combobox left unfilled (known limitation) — must not fail the gate,
-        # and must never be offered to the LLM (no rejected attempts in the call count)
+        assert not gate.ok
+        assert gate.failed_checks[0] == "required_fields_correct"
+        assert "field:Are you authorized to work in the U.S.?" in gate.failed_checks
+        # the combobox is never offered to the model: no V1-rejected attempts at it
+        assert sdk.chat.completions.create.call_count == 1
+        sent = json.dumps(sdk.chat.completions.create.call_args_list[0].kwargs["messages"])
+        assert "authorized to work in the U.S." not in sent
+    finally:
+        server.shutdown()
+
+
+def test_baseline_a_optional_and_hidden_comboboxes_do_not_fail_the_gate(tmp_path: Path) -> None:
+    """An optional dropdown, and a hidden widget combobox (the phone country search), change nothing."""
+    server, url = _serve(
+        tmp_path,
+        """<!doctype html><html><body><form>
+      <label for="email">Email</label>
+      <input id="email" name="email" type="text" aria-required="true">
+      <label for="color">Favourite colour</label>
+      <input id="color" role="combobox" aria-haspopup="list" type="text">
+      <div style="display:none"><input id="iti-search" type="search" role="combobox" aria-required="true"></div>
+      <button type="submit">Submit application</button>
+    </form></body></html>""",
+    )
+    try:
+        run_id = "combobox-optional"
+        script = [
+            json.dumps({"action": "fill_text", "field": "Email", "value": "jordan.example@example.com"}),
+            json.dumps({"action": "click", "field": "Submit application"}),
+        ]
+        client, sdk = _script_client(tmp_path, run_id, script)
+        with BrowserSession(expected_domain="127.0.0.1", allow_submit=False) as session:
+            gate = _agent(client, session, run_id).run(url)
         assert gate.ok, gate.failed_checks
         assert sdk.chat.completions.create.call_count == 2
     finally:
@@ -976,7 +1013,7 @@ def test_combobox_skip_is_logged_once_per_run(tmp_path: Path, caplog) -> None:
     page = """<!doctype html><html><body><form>
       <label for="full_name">Full name</label>
       <input id="full_name" name="full_name" type="text" aria-required="true">
-      <input id="q1" role="combobox" aria-haspopup="list" aria-required="true" type="text">
+      <input id="q1" role="combobox" aria-haspopup="list" type="text">
       <button type="submit">Submit application</button>
     </form></body></html>"""
     (tmp_path / "index.html").write_text(page, encoding="utf-8")
@@ -995,7 +1032,7 @@ def test_combobox_skip_is_logged_once_per_run(tmp_path: Path, caplog) -> None:
             with BrowserSession(expected_domain="127.0.0.1", allow_submit=False) as session:
                 gate = _agent(client, session, run_id).run(url)
         assert gate.ok, gate.failed_checks
-        skip_logs = [r for r in caplog.records if "custom-dropdown" in r.message]
+        skip_logs = [r for r in caplog.records if "custom dropdown" in r.message]
         assert len(skip_logs) == 1, f"expected exactly one skip log, got {len(skip_logs)}"
     finally:
         server.shutdown()

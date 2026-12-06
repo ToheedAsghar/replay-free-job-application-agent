@@ -1094,3 +1094,27 @@ def test_replay_runner_writes_a_manifest_row_with_the_measured_determinism(
     row = _json.loads((runs / "manifests.jsonl").read_text().strip())
     assert (row["agent"], row["leg"], row["ok"], row["determinism"]) == ("ours", "replay", True, "IDENTICAL")
     assert row["job"] == form_url and row["wall_seconds"] > 0
+
+
+def test_replay_required_custom_dropdown_left_empty_is_reported_unfilled(sessions, tmp_path: Path) -> None:
+    """Phase 5: replay reports a required combobox it did not fill; the run is not ok."""
+    html = PAGE.replace(
+        '<button type="submit">',
+        '<label for="state">Which state do you reside in?</label>\n'
+        '  <input id="state" role="combobox" aria-haspopup="list" aria-required="true" type="text">\n'
+        '  <div style="display:none"><input id="iti" type="search" role="combobox" aria-required="true"></div>\n'
+        '  <button type="submit">',
+    )
+    server, url = _served(tmp_path, html)
+    try:
+        resume = tmp_path / "resume.pdf"
+        resume.write_bytes(b"%PDF-1.4 test")
+        family, playbook = _recorded_playbook(url, resume)
+        store = PlaybookStore(root=tmp_path / "store")
+        store.save(playbook)
+        result = _executor(sessions(expected_domain="127.0.0.1"), store).run(url, family=family)
+    finally:
+        server.shutdown()
+    assert not result.ok
+    assert "Which state do you reside in?" in result.unfilled
+    assert all("iti" not in key for key in result.unfilled)  # the hidden widget box is not a form field

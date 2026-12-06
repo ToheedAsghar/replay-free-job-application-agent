@@ -125,7 +125,7 @@ Context: tasks/plan.md · one branch + one PR per task · user approves every me
 Context: tasks/plan.md Phase 5 · stacked local branches (no `gh` on this machine: you push and open the PRs, merge in order) · TDD · `make lint` + `make test` in every PR description.
 
 - [ ] **Decision 0** (before Checkpoint L): (a) hold the submission and redo metrics, research doc, README and video with the new numbers, or (b) submit Phase 4 as approved and ship Phase 5 as a dated addendum
-- [ ] **Task 32: count-required-dropdowns-in-the-gate** — visible comboboxes stay in the field index (`kind="combobox"`); a required one left empty fails the gate by name in all three agents; hidden widget comboboxes (the phone country search) are ignored
+- [x] **Task 32: count-required-dropdowns-in-the-gate** — visible comboboxes stay in the field index (`kind="combobox"`); a required one left empty fails the gate by name in all three agents; hidden widget comboboxes (the phone country search) are ignored
   - Deps: none · Scope: M
 - [ ] **Task 33: measure-required-dropdowns-on-the-job-set** — free script: required visible comboboxes per frozen job; old pass → new-gate verdict per job (no model call)
   - Deps: Task 32 · Scope: S

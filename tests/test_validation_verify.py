@@ -185,3 +185,19 @@ def test_gate_mock_mode_ignores_submit_not_clicked_check() -> None:
     # in mock mode the "not clicked" rule is replaced by the received rule
     result = success_gate(required_fields_correct=True, submit_found=True, submit_clicked=True, post_received=True)
     assert "submit_not_clicked" not in result.failed_checks
+
+
+def test_gate_names_each_failed_field_after_the_required_fields_check() -> None:
+    """Phase 5: a required field left wrong or empty is named, so a skipped dropdown is visible."""
+    result = success_gate(
+        required_fields_correct=False,
+        submit_found=True,
+        submit_clicked=False,
+        failed_fields=("Country*", "Pronouns *"),
+    )
+    assert result.failed_checks == ("required_fields_correct", "field:Country*", "field:Pronouns *")
+
+
+def test_gate_ignores_failed_field_names_when_the_fields_check_passed() -> None:
+    result = success_gate(required_fields_correct=True, submit_found=True, submit_clicked=False, failed_fields=("x",))
+    assert result.ok and result.failed_checks == ()

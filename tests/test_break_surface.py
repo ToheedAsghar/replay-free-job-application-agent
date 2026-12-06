@@ -104,8 +104,13 @@ def _expected_fields() -> list[tuple[str, str, bool]]:
 def test_original_field_index_matches_live_capture() -> None:
     with serve_mod.serve(BROKEN) as base:
         index = _snapshot_index(base, "original.html")
-    # the committed index came from the live Greenhouse page; the copy must match it
-    assert [(key, *value) for key, value in _fields(index).items()] == _expected_fields()
+    # the committed index came from the live Greenhouse page; the copy must match it. It was captured
+    # (2026-12-05) when custom dropdowns were left out of the index, so the parity stays in that scope.
+    fields = _fields(index)
+    assert [(key, *value) for key, value in fields.items() if value[0] != "combobox"] == _expected_fields()
+    # Phase 5 (Task 32): the copy's required custom dropdowns now reach the index, so the gate counts them
+    dropdowns = [key for key, (kind, required) in fields.items() if kind == "combobox" and required]
+    assert dropdowns and any(key.startswith("Have you ever worked for Robinhood") for key in dropdowns)
     # fill-only learn needs its Submit target on the copy (hard block keys off this text)
     assert "Submit application" in index
 
