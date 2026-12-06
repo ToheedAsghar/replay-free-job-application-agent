@@ -95,3 +95,11 @@ def test_picks_on_several_dropdowns_do_not_disturb_each_other(page_index) -> Non
     combobox.select(page, index["Pronouns *"], "They/them/theirs")
     assert combobox.read(page, index[REGION]) == "Illinois"
     assert combobox.read(page, index["Pronouns *"]) == "They/them/theirs"
+
+
+def test_a_multi_select_reads_back_its_chip(page_index) -> None:
+    page, index = page_index
+    entry = index["Please select up to 2 ethnicities that you most closely identify with.*"]
+    assert combobox.read(page, entry) == ""
+    combobox.select(page, entry, "I don't wish to answer")
+    assert combobox.read(page, entry) == "I don't wish to answer"

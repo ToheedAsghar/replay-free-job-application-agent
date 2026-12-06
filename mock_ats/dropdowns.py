@@ -63,6 +63,13 @@ DROPDOWNS: list[dict] = [
         ],
     },
     {
+        "id": "question_ethnicity",
+        "label": "Please select up to 2 ethnicities that you most closely identify with.",
+        "required": True,
+        "options": ["East Asian", "South Asian", "White", "I don't wish to answer"],
+        "multi": True,  # picks show as chips and leave the list, like the real Reddit EEO questions
+    },
+    {
         "id": "question_location",
         "label": "Location (City)",
         "required": False,
@@ -98,7 +105,8 @@ function render(spec) {
   const input = document.getElementById(spec.id);
   const list = document.getElementById('react-select-' + spec.id + '-listbox');
   const query = input.value.toLowerCase();
-  const shown = (spec.async && !query) ? [] : spec.options.filter(o => o.toLowerCase().includes(query));
+  const picked = spec.multi ? (state[spec.id] || '').split('; ') : [];
+  const shown = (spec.async && !query) ? [] : spec.options.filter(o => o.toLowerCase().includes(query) && !picked.includes(o));
   list.innerHTML = '';
   shown.forEach((text, n) => {
     const opt = document.createElement('div');
@@ -128,9 +136,18 @@ function close(spec) {
   input.value = '';
 }
 function pick(spec, text) {
-  state[spec.id] = text;
   const box = document.getElementById(spec.id).closest('.select__control');
-  box.querySelector('.select__single-value').textContent = shortForm(spec, text);
+  if (spec.multi) {
+    state[spec.id] = (state[spec.id] ? state[spec.id] + '; ' : '') + text;
+    const chip = document.createElement('div');
+    chip.className = 'select__multi-value';
+    chip.innerHTML = '<div class="select__multi-value__label"></div><div role="button" aria-label="Remove">x</div>';
+    chip.firstChild.textContent = text;
+    box.querySelector('.select__value-container').insertBefore(chip, box.querySelector('.select__input'));
+  } else {
+    state[spec.id] = text;
+    box.querySelector('.select__single-value').textContent = shortForm(spec, text);
+  }
   close(spec);
 }
 SPECS.forEach(spec => {

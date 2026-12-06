@@ -131,7 +131,8 @@ def _submit(session: BrowserSession, result: ReplayResult, *, mock: bool) -> Gat
             session.click(button["selector"])
         clicked, received = True, mock_post_received(session.page)
     # the fields replay left empty or could not fill, named by the gate (a failure reads "<field> (via ...): why")
-    failed_fields = [*result.unfilled, *(entry.split(" (via ", 1)[0].split(": ", 1)[0] for entry in result.failed)]
+    named = (entry.split(" (via ", 1)[0].split(": ", 1)[0] for entry in result.failed)
+    failed_fields = [*result.unfilled, *(name for name in named if name in index)]  # run-level failures are not fields
     return success_gate(
         required_fields_correct=result.ok,
         submit_found=button is not None,

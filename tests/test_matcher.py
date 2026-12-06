@@ -389,3 +389,34 @@ def test_fact_only_does_not_cover_other_questions(question: str) -> None:
     from jobagent.matcher.resolver import _fact_only
 
     assert not _fact_only(question)
+
+
+# ── Phase 5 (Task 35): dropdown options ──
+
+
+def test_map_value_to_option_bare_no_picks_the_one_negative_option() -> None:
+    """Real Affirm options: a "No" answer means the one option that says "not"."""
+    options = [
+        "I have not previously been employed at Affirm",
+        "I have been employed at Affirm as a full-time employee",
+        "I have been employed at Affirm as an intern",
+    ]
+    assert map_value_to_option("No", options) == "I have not previously been employed at Affirm"
+    assert map_value_to_option("Yes", options) is None  # three affirmative options: never a guess
+
+
+def test_map_value_to_option_yes_picks_the_one_agreement_option() -> None:
+    assert map_value_to_option("Yes", ["I agree", "I do not agree"]) == "I agree"
+
+
+def test_map_value_to_option_unique_refuses_a_tie() -> None:
+    towns = ["Springfield, Missouri, United States", "Springfield, Ohio, United States"]
+    assert map_value_to_option("Springfield", towns, unique=True) is None
+    assert map_value_to_option("Springfield, Ohio", towns, unique=True) == "Springfield, Ohio, United States"
+
+
+def test_map_value_to_option_a_decline_maps_to_the_one_decline_option() -> None:
+    """Real Reddit/Robinhood EEO options: "Prefer not to say" means "I don't wish to answer"."""
+    options = ["Agender", "Female", "Male", "Non-binary", "Not listed", "I don't wish to answer"]
+    assert map_value_to_option("Prefer not to say", options) == "I don't wish to answer"
+    assert map_value_to_option("Prefer not to say", ["Yes", "No"]) is None  # no decline option: no guess

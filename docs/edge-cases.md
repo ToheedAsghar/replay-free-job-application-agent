@@ -19,8 +19,8 @@ Last updated: 2026-12-06 (after Task 21 — re-key keeps both names; earlier: Ta
 
 | # | Edge case | Status |
 |---|-----------|--------|
-| 1 | Custom dropdowns | gate counts required ones (Task 32); filling: Phase 5 Tasks 34–37 |
-| 2 | Searchable dropdowns | driven by typing (Task 34); value choice: Task 35 |
+| 1 | Custom dropdowns | filled from the profile, tested (Tasks 32–35); replay: Task 36; unknown questions: Task 37 |
+| 2 | Searchable dropdowns | tested (Tasks 34–35) |
 | 3 | Resume upload + auto-fill overwrite | tested |
 | 4 | Iframes | known limitation |
 | 5 | Shadow DOM | known limitation |
@@ -76,6 +76,14 @@ uses it, so V2 and the final read-back cover dropdowns in every agent. Fixture: 
 (`mock_ats/dropdowns.py`, the six Affirm questions renamed to Acme), tests `tests/test_combobox.py`.
 **Checked on the real Affirm form (2026-12-07, free, fill-only, no model call):** all 6 dropdowns picked and
 read back correctly in 4.5 s.
+**Task 35 (done):** dropdowns are filled from the profile by code in Baseline A and B (0 model calls, never
+shown to the model, not even in "already filled"): `jobagent/matcher/profile_answers.py` answers the
+question (V6 sensitive values, "worked here before" from `history.previous_employers`, country / state /
+city when the question is about where the applicant lives, facts through the V7 matcher with a per-country
+`by_country`), `choose_option` maps the answer to one live option by meaning (no ties). A required dropdown
+the profile cannot answer is left empty and named by the gate. On the five real forms: 32 of 38 required
+dropdowns filled, 0 calls (`PHASES.md`, Task 35). Tests: `tests/test_profile_answers.py`,
+`tests/test_dropdown_fill.py`, `tests/test_matcher.py` (mapping rules).
 
 ### 2. Searchable dropdowns — known limitation
 
@@ -229,8 +237,12 @@ forms require that box, so a fixture that declined it could not complete any of 
 the Task 14 demo found this: the learn gate failed on the unchecked required box). A real user sets
 their own value.
 
-**Still out of scope:** other consent boxes (privacy policy, data retention, marketing) do not
-match the pattern. They are treated as ordinary questions, so the AI can still answer them.
+**Phase 5:** a candidate privacy-policy agreement (Reddit's required "I agree" dropdown) is now its
+own user-set value, `sensitive.consent_privacy_policy`, matched by "agree / consent / acknowledge /
+understand / accept" within 240 characters of "privacy policy / notice". The fixture says `"Yes"`, which
+maps to the one agreement option ("I agree").
+**Still out of scope:** other consent boxes (data retention, marketing) do not match either pattern.
+They are treated as ordinary questions, so the AI can still answer them.
 
 ### 14. Drifted optional sensitive fields not refilled — known limitation
 

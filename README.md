@@ -320,11 +320,15 @@ The profile is `~/.jobagent/profile.json` plus `resume.pdf` beside it (setup abo
     "full_name": "...",
     "email": "...",
     "phone": "...",
+    "city": "Springfield",
+    "region": "Illinois",
+    "country": "United States",
     "resume_path": "..."
   },
   "facts": {
     "work_authorization": {
       "value": "Yes",
+      "by_country": {"Canada": "No"},
       "accepted_wordings": ["are you authorized to work in the united states", "work authorization"]
     },
     "current_employer": {
@@ -332,10 +336,15 @@ The profile is `~/.jobagent/profile.json` plus `resume.pdf` beside it (setup abo
       "accepted_wordings": ["current company", "current employer", "most recent employer"]
     }
   },
+  "history": {
+    "previous_employers": []
+  },
   "sensitive": {
     "gender": "...",
     "race": "...",
-    "consent_demographic_data": "..."
+    "veteran_status": ["I am not a protected veteran", "No military service"],
+    "consent_demographic_data": "...",
+    "consent_privacy_policy": "..."
   },
   "templates": {
     "why_this_role": "I want to join {company} because ...",
@@ -344,7 +353,13 @@ The profile is `~/.jobagent/profile.json` plus `resume.pdf` beside it (setup abo
 }
 ```
 
-`sensitive.consent_demographic_data` is your own answer to the demographic-data consent box (`"Yes"` checks it; anything else leaves it unchecked). It has no default: set it yourself. If it is missing, the box stays empty and the run reports `ok: False`. The AI never answers it, and only that box is covered (privacy-policy and data-retention consent boxes are not).
+`sensitive.consent_demographic_data` is your own answer to the demographic-data consent box (`"Yes"` checks it; anything else leaves it unchecked). It has no default: set it yourself. If it is missing, the box stays empty and the run reports `ok: False`. The AI never answers it. `sensitive.consent_privacy_policy` works the same way for a candidate privacy-policy agreement (`"Yes"` picks the one "I agree" option). Other consent boxes (data retention, marketing) are not covered.
+
+**Custom dropdowns** (Greenhouse's searchable lists) are filled by code from the profile, never by the model, and a required one the profile cannot answer fails the run by name:
+- `standard.country`, `standard.region` and `standard.city` answer "Country", "Which state or province do you reside in?" and the "Location (City)" search (it types the city and picks the one option that also names your region).
+- A fact's `value` is for `standard.country` (United States if unset). A question naming another country uses `by_country`; without an entry for that country the field fails rather than reusing your US answer.
+- `history.previous_employers` answers "Have you ever worked for <company>?": Yes only for a listed company. Without `history` that question fails.
+- Any `sensitive` value may be a list of fallbacks: forms word the same answer differently ("No military service", "I have never served in the military"), and the first one that matches a live option is used. A decline ("Prefer not to say") also matches the form's own decline wording ("I don't wish to answer").
 
 `facts.current_employer` answers the "Current company / employer" question. If you leave it out, that field stays empty and the run reports `ok: False`; the model is never asked for it.
 

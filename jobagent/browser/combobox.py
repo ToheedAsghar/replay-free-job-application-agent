@@ -32,13 +32,16 @@ _OPTIONS_JS = """id => {
   }));
 }"""
 
-# what the closed box shows: react-select's single value next to the input
+# what the closed box shows: react-select's single value next to the input, or — on a multi-select
+# ("select up to 2", the real Reddit EEO questions) — one chip per pick, whose list hides picked options
 _SHOWN_JS = """s => {
   const el = document.querySelector(s);
-  if (!el) return '';
+  if (!el) return {single: '', chips: []};
   const box = el.closest('.select__control, [class*="control"]') || el.parentElement;
-  const shown = box && box.querySelector('.select__single-value, [class*="singleValue"], [class*="single-value"]');
-  return shown ? (shown.innerText || '').replace(/\\s+/g, ' ').trim() : '';
+  const clean = n => (n.innerText || '').replace(/\\s+/g, ' ').trim();
+  const single = box && box.querySelector('.select__single-value, [class*="singleValue"], [class*="single-value"]');
+  const chips = box ? Array.from(box.querySelectorAll('.select__multi-value__label, [class*="multiValue"] > div:first-child')) : [];
+  return {single: single ? clean(single) : '', chips: chips.map(clean).filter(Boolean)};
 }"""
 
 
@@ -107,7 +110,10 @@ def read(page: Any, entry: dict[str, Any]) -> str:
     try:
         if not page.locator(selector).count():
             return ""
-        shown = page.evaluate(_SHOWN_JS, selector)
+        state = page.evaluate(_SHOWN_JS, selector)
+        if state["chips"]:
+            return "; ".join(state["chips"])  # a multi-select: the chips are the picks
+        shown = state["single"]
         if not shown:
             return ""  # nothing picked: never open the list just to find that out
         items = _open(page, selector)

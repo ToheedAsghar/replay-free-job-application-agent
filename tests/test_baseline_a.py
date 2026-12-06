@@ -1032,7 +1032,7 @@ def test_combobox_skip_is_logged_once_per_run(tmp_path: Path, caplog) -> None:
             with BrowserSession(expected_domain="127.0.0.1", allow_submit=False) as session:
                 gate = _agent(client, session, run_id).run(url)
         assert gate.ok, gate.failed_checks
-        skip_logs = [r for r in caplog.records if "custom dropdown" in r.message]
+        skip_logs = [r for r in caplog.records if "custom dropdown(s)" in r.message]
         assert len(skip_logs) == 1, f"expected exactly one skip log, got {len(skip_logs)}"
     finally:
         server.shutdown()
@@ -1243,8 +1243,8 @@ def test_sensitive_key_matches_only_demographic_consent() -> None:
     ):
         assert _sensitive_key(label) == "consent_demographic_data", label
     assert _sensitive_key("What is your gender?") == "gender"  # plain questions are unaffected
-    # other consent boxes are out of scope (edge-cases.md #13)
-    assert _sensitive_key("I consent to the privacy policy") is None
+    # a candidate privacy-policy agreement is its own user-set value (Phase 5); other consent boxes are out of scope
+    assert _sensitive_key("I consent to the privacy policy") == "consent_privacy_policy"
     assert _sensitive_key("I consent to data retention for 2 years") is None
     assert _sensitive_key("Voluntary self-identification survey") is None
 

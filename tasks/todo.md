@@ -131,7 +131,7 @@ Context: tasks/plan.md Phase 5 · stacked local branches (no `gh` on this machin
   - Deps: Task 32 · Scope: S
 - [x] **Task 34: add-combobox-driver** — open, read the dropdown's own listbox options, pick, read back via `aria-selected`; type-to-filter when the list is empty; react-select-style fixture at mock `/dropdowns`
   - Deps: Task 32 · Scope: M
-- [ ] **Task 35: fill-dropdowns-from-the-profile** — `standard.country`, `standard.region`, per-country facts (`by_country`), `previously_employed_at`, sensitive values with fallbacks, V6 pattern widened to "how did you (first) learn/find", Location (City) search from `standard.city`, privacy-policy agreement from a user-set `consents.privacy_policy` (never the model); code-filled in Baseline A and B, never offered to the model
+- [x] **Task 35: fill-dropdowns-from-the-profile** — `standard.country`, `standard.region`, per-country facts (`by_country`), `history.previous_employers`, sensitive values with fallbacks, V6 pattern widened to "how did you (first) learn/find", Location (City) search from `standard.city`, privacy-policy agreement from a user-set `sensitive.consent_privacy_policy` (V6, never the model); code-filled in Baseline A and B, never offered to the model
   - Deps: Task 34 · Scope: M
 - [ ] **Task 36: record-and-replay-dropdowns** — learn records `select_option` on comboboxes; replay drives them at 0 calls and reads them in the settle hold; a new dropdown question on replay is answered from the profile first
   - Deps: Task 35 · Scope: M

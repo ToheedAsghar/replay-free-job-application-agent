@@ -4,6 +4,8 @@
     "email": "jordan.example@example.com",
     "phone": "(555) 123-4567",
     "city": "Springfield",
+    "region": "Illinois",
+    "country": "United States",
     "resume_path": "resume.pdf"
   },
   "facts": {
@@ -14,7 +16,10 @@
         "do you have the right to work in the us",
         "are you legally authorized to work",
         "work authorization"
-      ]
+      ],
+      "by_country": {
+        "Canada": "No"
+      }
     },
     "sponsorship_needed": {
       "value": "No",
@@ -23,7 +28,10 @@
         "do you need sponsorship",
         "requires sponsorship",
         "sponsorship needed"
-      ]
+      ],
+      "by_country": {
+        "Canada": "Yes"
+      }
     },
     "current_employer": {
       "value": "Acme Corp",
@@ -47,17 +55,28 @@
       ]
     }
   },
+  "history": {
+    "previous_employers": []
+  },
   "sensitive": {
     "gender": "Prefer not to say",
     "race": "Prefer not to say",
     "disability": "No",
-    "veteran_status": "I am not a protected veteran",
+    "veteran_status": [
+      "I am not a protected veteran",
+      "No military service",
+      "I have never served in the military"
+    ],
     "salary": "95000",
-    "how_did_you_hear": "Company career site",
+    "how_did_you_hear": [
+      "Company career site",
+      "Career site"
+    ],
     "lgbtq": "Prefer not to say",
     "pronouns": "they/them",
     "criminal_record": "No",
-    "consent_demographic_data": "Yes"
+    "consent_demographic_data": "Yes",
+    "consent_privacy_policy": "Yes"
   },
   "templates": {
     "why_this_role": "I am excited about the {role} role at {company} because my experience aligns with the team's work.",

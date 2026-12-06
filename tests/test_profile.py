@@ -4,7 +4,7 @@ from pathlib import Path
 
 from jobagent import config
 
-SECTIONS = {"standard", "facts", "sensitive", "templates"}
+SECTIONS = {"standard", "facts", "history", "sensitive", "templates"}  # history: Phase 5 (worked here before?)
 
 # Review amendment (a) in specs/validation.md: these are answered from fixed
 # test-profile values only, never by AI — the profile must carry all of them.
@@ -19,10 +19,11 @@ SENSITIVE_CATEGORIES = {
     "pronouns",
     "criminal_record",
     "consent_demographic_data",  # Task 19: the user's setting for the demographic-data consent box
+    "consent_privacy_policy",  # Phase 5: the user's setting for a candidate privacy-policy agreement
 }
 
 
-def test_profile_has_exactly_the_four_sections() -> None:
+def test_profile_has_exactly_the_five_sections() -> None:
     profile = config.load_profile(config.TEST_PROFILE_PATH)
     assert set(profile) == SECTIONS
 
@@ -50,7 +51,9 @@ def test_sensitive_categories_all_present_as_fixed_values() -> None:
     sensitive = config.load_profile(config.TEST_PROFILE_PATH)["sensitive"]
     assert set(sensitive) == SENSITIVE_CATEGORIES
     for key, value in sensitive.items():
-        assert isinstance(value, str) and value.strip(), f"sensitive.{key} must be a fixed non-empty string"
+        # one fixed string, or (Phase 5) a list of fixed fallbacks for dropdowns — never empty
+        values = value if isinstance(value, list) else [value]
+        assert values and all(isinstance(v, str) and v.strip() for v in values), f"sensitive.{key} must be fixed"
 
 
 def test_templates_are_non_empty_strings() -> None:
