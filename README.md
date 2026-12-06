@@ -209,7 +209,7 @@ docker run --rm --ipc=host --entrypoint bash jobagent docker/smoke.sh   # smoke 
 docker run --rm --ipc=host -v ~/.jobagent:/home/pwuser/.jobagent:ro -e OPENAI_API_KEY jobagent <job-url>
 ```
 
-The image holds no `.env`, profile or `storage/`. The smoke run replays a seeded playbook (`docker/seed/`, made without any model call by `PYTHONPATH=. python docker/make_seed.py`) against the mock ATS. A playbook learned inside a container is lost when it exits; mount a folder at `/app/storage` to keep it.
+The image holds no `.env`, profile or `storage/`. The smoke run replays a seeded playbook (`docker/seed/`, made without any model call by `PYTHONPATH=. python docker/make_seed.py`) against the mock ATS. A playbook learned inside a container is lost when it exits; mount a folder at `/app/storage` to keep it. The folder must be writable by `pwuser` (UID 1001 in this image), so a host-owned bind mount often needs `chmod`/`chown` first; a named volume (`-v jobagent-storage:/app/storage`) avoids that.
 
 ## Development
 

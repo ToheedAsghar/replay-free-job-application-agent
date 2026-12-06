@@ -40,6 +40,7 @@ def script() -> list[str]:
 
 
 def main() -> None:
+    # single-shot script: it patches `apply` at module level and exits, so do not import it
     replies = script()
 
     def create(**_kwargs):

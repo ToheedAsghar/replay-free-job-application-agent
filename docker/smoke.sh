@@ -18,12 +18,14 @@ for _ in $(seq 1 50); do
   sleep 0.2
 done
 
+# With the key unset, any model call would crash, which is what enforces "0 model calls".
 # apply exits 0 only when the success gate passes, which for --mock needs the POST received
 unset OPENAI_API_KEY
 python -m jobagent.apply http://127.0.0.1:8000/ --mock --company Globex \
   --profile test_data/profile.json --store-root "$store"
 
 new_rows=$(( $(count_rows) - before ))
+# (the row count is a second check: a fresh image has no meter file, so it starts at 0)
 echo "new meter rows: $new_rows"
 [ "$new_rows" -eq 0 ]
 echo "SMOKE OK: replayed from the seeded playbook, mock received the POST, 0 model calls"

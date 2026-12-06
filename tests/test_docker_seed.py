@@ -36,6 +36,7 @@ def mock_url():
 
 
 def test_seed_replays_with_zero_model_calls(tmp_path: Path, mock_url: str, monkeypatch, capsys) -> None:
+    monkeypatch.chdir(config.REPO_ROOT)  # the seed keeps the resume path relative, as the container sees it
     store = tmp_path / "store"
     shutil.copytree(SEED, store)
     meter_path = tmp_path / "tokens.jsonl"
