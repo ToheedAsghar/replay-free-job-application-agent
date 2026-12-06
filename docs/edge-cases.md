@@ -19,7 +19,7 @@ Last updated: 2026-12-06 (after Task 21 — re-key keeps both names; earlier: Ta
 
 | # | Edge case | Status |
 |---|-----------|--------|
-| 1 | Custom dropdowns | filled from the profile, tested (Tasks 32–35); replay: Task 36; unknown questions: Task 37 |
+| 1 | Custom dropdowns | filled and replayed, tested (Tasks 32–36); unknown questions: Task 37 |
 | 2 | Searchable dropdowns | tested (Tasks 34–35) |
 | 3 | Resume upload + auto-fill overwrite | tested |
 | 4 | Iframes | known limitation |
@@ -84,6 +84,13 @@ city when the question is about where the applicant lives, facts through the V7 
 the profile cannot answer is left empty and named by the gate. On the five real forms: 32 of 38 required
 dropdowns filled, 0 calls (`PHASES.md`, Task 35). Tests: `tests/test_profile_answers.py`,
 `tests/test_dropdown_fill.py`, `tests/test_matcher.py` (mapping rules).
+**Task 36 (done):** a learn run records each verified dropdown pick as a `select_option` step; replay drives
+it with the same driver at 0 calls, and a dropdown with no recorded step is answered from the profile in the
+deterministic pass (source `profile`). The final hold re-reads dropdowns like any field and re-picks one the
+page cleared through the same path; no test makes a page clear a dropdown, so that branch is untested. On
+the real Affirm form: 6 of 6 replayed, IDENTICAL twice, 0 calls (`PHASES.md`). Tests:
+`tests/test_dropdown_fill.py::test_replay_fills_learned_dropdowns_with_zero_calls_and_the_same_actions`,
+`::test_replay_fills_a_dropdown_with_no_recorded_step_from_the_profile`.
 
 ### 2. Searchable dropdowns — known limitation
 

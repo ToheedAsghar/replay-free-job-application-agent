@@ -139,3 +139,70 @@ def test_a_dropdown_the_profile_cannot_answer_fails_by_name_and_is_never_asked(t
     assert picked["question_region"] == "Illinois"  # the others are still filled
     assert sdk.chat.completions.create.call_count == 1  # First Name; an unverified page is never submitted
     assert "in Canada" not in _prompts(sdk)  # the question is never shown to the model
+
+
+# ── Task 36: record and replay ──
+
+
+def _learn(tmp_path: Path, url: str):
+    """A Baseline A learn run on the fixture, saved to a store: returns (store, family)."""
+    from jobagent.baseline.agent_a import save_playbook
+    from jobagent.recorder import PlaybookStore
+
+    script = [
+        json.dumps({"action": "fill_text", "field": "First Name", "value": "Jordan"}),
+        json.dumps({"action": "click", "field": "Submit application"}),
+    ]
+    client, _ = _script_client(tmp_path, "learn", script)
+    builder = PlaybookBuilder("pending")
+    with BrowserSession(expected_domain="127.0.0.1", allow_submit=False) as session:
+        agent = BaselineA(
+            client=client,
+            session=session,
+            profile=config.load_profile(config.TEST_PROFILE_PATH),
+            run_id="learn",
+            builder=builder,
+        )
+        assert agent.run(url).ok
+    store = PlaybookStore(root=tmp_path / "store")
+    save_playbook(builder, store)
+    return store, builder.ats_family
+
+
+def _replay(store, family: str, url: str):
+    from jobagent.replay import FreeTextTemplates, ReplayExecutor
+
+    profile = config.load_profile(config.TEST_PROFILE_PATH)
+    with BrowserSession(expected_domain="127.0.0.1") as session:
+        executor = ReplayExecutor(
+            session=session,
+            store=store,
+            templates=FreeTextTemplates(profile["templates"]),
+            profile=profile,
+            context={"company": "Acme", "role": "Senior Engineer"},
+        )
+        result = executor.run(url, family=family)
+        return result, _picked(session)
+
+
+def test_replay_fills_learned_dropdowns_with_zero_calls_and_the_same_actions(tmp_path: Path, dropdowns_url) -> None:
+    store, family = _learn(tmp_path, dropdowns_url)
+    first, picked = _replay(store, family, dropdowns_url)
+    second, _ = _replay(store, family, dropdowns_url)
+    assert first.ok, (first.failed, first.unfilled)
+    assert picked == EXPECTED
+    assert first.actions == second.actions  # determinism: IDENTICAL action logs
+    assert {a.source for a in first.actions if a.action == "select_option"} == {"playbook"}
+    # the executor has no model client: a replay is zero-token by construction (no meter rows exist to count)
+
+
+def test_replay_fills_a_dropdown_with_no_recorded_step_from_the_profile(tmp_path: Path, dropdowns_url) -> None:
+    store, family = _learn(tmp_path, dropdowns_url)
+    playbook = store.load(family)
+    playbook.steps = [step for step in playbook.steps if step.field != "Pronouns *"]
+    store.save(playbook)
+    result, picked = _replay(store, family, dropdowns_url)
+    assert result.ok, (result.failed, result.unfilled)
+    assert picked["question_pronouns"] == "They/them/theirs"
+    pronouns = next(a for a in result.actions if a.field == "Pronouns *")
+    assert pronouns.source == "profile"
