@@ -13,7 +13,7 @@ or mechanism. Nothing is marked handled or tested without a real pointer; gaps s
 Table qualifier **(unit guard)** — covered by unit tests of the V2/V4 validation primitives; the
 end-to-end procedure belongs to a later task (entries 3 and 10 say which).
 
-Last updated: 2026-12-06 (after Task 16 — free text owned by a template; earlier: Task 13, the broken-page break surface; Phase 1 exit check was 2026-12-02).
+Last updated: 2026-12-06 (after Task 19 — consent setting; earlier: Task 16 — free text owned by a template; earlier: Task 13, the broken-page break surface; Phase 1 exit check was 2026-12-02).
 
 ## Status at a glance
 

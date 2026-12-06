@@ -299,7 +299,8 @@ The profile is `~/.jobagent/profile.json` plus `resume.pdf` beside it (setup abo
   },
   "sensitive": {
     "gender": "...",
-    "race": "..."
+    "race": "...",
+    "consent_demographic_data": "..."
   },
   "templates": {
     "why_this_role": "I want to join {company} because ...",
@@ -307,6 +308,8 @@ The profile is `~/.jobagent/profile.json` plus `resume.pdf` beside it (setup abo
   }
 }
 ```
+
+`sensitive.consent_demographic_data` is your own answer to the demographic-data consent box (`"Yes"` checks it; anything else leaves it unchecked). It has no default: set it yourself. If it is missing, the box stays empty and the run reports `ok: False`. The AI never answers it, and only that box is covered (privacy-policy and data-retention consent boxes are not).
 
 ## Project Phases
 

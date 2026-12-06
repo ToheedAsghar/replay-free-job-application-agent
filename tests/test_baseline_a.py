@@ -1198,6 +1198,14 @@ def test_sensitive_key_matches_only_demographic_consent() -> None:
     assert _sensitive_key(CONSENT_LABEL) == "consent_demographic_data"
     assert _sensitive_key("I consent to the use of my self-identification data") == "consent_demographic_data"
     assert _sensitive_key("Demographic survey: I give my consent") == "consent_demographic_data"
+    # EEO consent text often names the categories: consent wins over gender/race/disability/veteran
+    for label in (
+        "I consent to the collection of my voluntary gender and race data",
+        "I consent to voluntary disability self-identification",
+        "I consent: demographic survey (veteran status)",
+    ):
+        assert _sensitive_key(label) == "consent_demographic_data", label
+    assert _sensitive_key("What is your gender?") == "gender"  # plain questions are unaffected
     # other consent boxes are out of scope (edge-cases.md #13)
     assert _sensitive_key("I consent to the privacy policy") is None
     assert _sensitive_key("I consent to data retention for 2 years") is None
@@ -1227,6 +1235,18 @@ def test_consent_checkbox_filled_from_profile_with_no_llm_call(tmp_path: Path, c
         assert "consent" not in json.dumps(call.kwargs["messages"]).lower()
 
 
+def test_consent_set_to_no_leaves_box_unchecked_with_no_llm_call(tmp_path: Path, consent_url: str) -> None:
+    script = [
+        json.dumps({"action": "fill_text", "field": "Full name", "value": "Jordan Example"}),
+        json.dumps({"action": "click", "field": "Submit application"}),
+    ]
+    client, sdk = _script_client(tmp_path, "consent-no", script)
+    with BrowserSession(expected_domain="127.0.0.1", allow_submit=False) as session:
+        _consent_agent(client, session, "consent-no", "No").run(consent_url)
+        assert not session.page.is_checked("#consent")
+    assert sdk.chat.completions.create.call_count == 1  # the name only: the box is never asked, no submit click
+
+
 def test_consent_missing_setting_leaves_box_empty_and_run_not_ok(tmp_path: Path, consent_url: str) -> None:
     script = [
         json.dumps({"action": "fill_text", "field": "Full name", "value": "Jordan Example"}),
@@ -1237,6 +1257,6 @@ def test_consent_missing_setting_leaves_box_empty_and_run_not_ok(tmp_path: Path,
         gate = _consent_agent(client, session, "consent-missing", None).run(consent_url)
         assert not session.page.is_checked("#consent")
     assert not gate.ok
-    assert sdk.chat.completions.create.call_count <= 2  # the AI is never asked about the box
+    assert sdk.chat.completions.create.call_count == 1  # the name only: the box is never asked, no submit click
     for call in sdk.chat.completions.create.call_args_list:
         assert "consent" not in json.dumps(call.kwargs["messages"]).lower()

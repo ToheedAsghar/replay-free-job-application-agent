@@ -62,6 +62,16 @@ logger = logging.getLogger(__name__)
 # Word-boundary patterns: bare substring "race" would match inside "trace", etc.
 # value = (pattern, profile["sensitive"] key)
 SENSITIVE_MARKERS: dict[str, tuple[str, str]] = {
+    # Demographic-data consent only (edge-cases.md #13): "consent" within 120 chars of
+    # demographic / self-identif / voluntary, either order. A privacy-policy or
+    # data-retention consent box is NOT matched. The user sets it; the AI never answers it.
+    # FIRST on purpose: _sensitive_key takes the first match, and EEO consent text often
+    # names gender / race / disability / veteran status.
+    "demographic consent": (
+        r"\bconsent\b.{0,120}\b(?:demographic|self-identif\w*|voluntary)\b"
+        r"|\b(?:demographic|self-identif\w*|voluntary)\b.{0,120}\bconsent\b",
+        "consent_demographic_data",
+    ),
     "gender": (r"\bgender\b", "gender"),
     "race": (r"\brace\b", "race"),
     "ethnicity": (r"\bethnicit(?:y|ies)\b", "race"),
@@ -75,14 +85,6 @@ SENSITIVE_MARKERS: dict[str, tuple[str, str]] = {
     "pronoun": (r"\bpronouns?\b", "pronouns"),
     "criminal": (r"\bcriminals?\b", "criminal_record"),
     "conviction": (r"\bconvictions?\b", "criminal_record"),
-    # Demographic-data consent only (edge-cases.md #13): "consent" within 120 chars of
-    # demographic / self-identif / voluntary, either order. A privacy-policy or
-    # data-retention consent box is NOT matched. The user sets it; the AI never answers it.
-    "demographic consent": (
-        r"\bconsent\b.{0,120}\b(?:demographic|self-identif\w*|voluntary)\b"
-        r"|\b(?:demographic|self-identif\w*|voluntary)\b.{0,120}\bconsent\b",
-        "consent_demographic_data",
-    ),
 }
 
 
