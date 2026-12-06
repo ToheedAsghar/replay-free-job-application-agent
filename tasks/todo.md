@@ -99,7 +99,7 @@ Context: tasks/plan.md · one branch + one PR per task · user approves every me
 ## Phase 4 — Compare and package
 - [x] **Task 23: add-baseline-b** — AI once per page, shared gate + meter (first to cut)
   - Deps: Checkpoint G · Scope: M
-- [ ] **Task 24: freeze-the-job-set** — `demo/pick_jobs.py` + `demo/jobs.json`, seeded · *needs: N (recommended 5 + mock)*
+- [x] **Task 24: freeze-the-job-set** — `demo/pick_jobs.py` + `demo/jobs.json`, seeded · *needs: N (recommended 5 + mock)*
   - Deps: none · Scope: S
 - [ ] **Task 26: add-run-manifests-and-metrics-report** — manifests + `jobagent/metrics/report.py` (md + csv)
   - Deps: Task 23 · Scope: M

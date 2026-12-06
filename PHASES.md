@@ -65,4 +65,6 @@ One branch + one PR per concern, squash merge, user approval before every merge.
   - `docker run --rm --ipc=host --entrypoint bash jobagent docker/smoke.sh`: replay of the committed seed playbook (`127.0.0.1:7efcba018988`, saved as `127.0.0.1_7efcba018988.json`) against the mock ATS, 7 fields `ok`, `replay LLM calls: 0, tokens: 0, cost $0.000000`, `success gate: ok=True`, `new meter rows: 0`, then `SMOKE OK`.
   - The seed was written with no API call (`PYTHONPATH=. python docker/make_seed.py`, scripted stand-in model); `tests/test_docker_seed.py` fails if it goes stale.
 
+- **Frozen job set (Task 24, public boards API, no model call, no cost):** `python demo/pick_jobs.py`, seed 20261206, 2026-12-06: affirm 8017286003, cloudflare 8336559, figma 6226427004, reddit 7980795, robinhood 8356383 (+ the mock form), recorded in `demo/jobs.json`. A second real run gave the identical list. The first pick included airbnb, okta and stripe, whose canonical URL redirects to the company's own careers site (V8's domain check would stop a run there), so the picker now follows redirects and skips such boards.
+
 - **Exit check:** pending — three-way metrics table, research doc measured numbers, README, Dockerfile smoke run, demo video, deliverable packaging.

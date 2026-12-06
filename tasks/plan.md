@@ -367,7 +367,7 @@ Tasks 19–22 known issues ─► Checkpoint G                │
   - *Files:* `jobagent/baseline/agent_b.py`, `tests/test_baseline_b.py`
   - *Scope:* M
 
-- [ ] **Task 24: `freeze-the-job-set`** — the three agents must run the same jobs. `demo/jobs.json` lists N real Greenhouse URLs picked with a fixed seed from the public boards API (`?questions=true` kept for question texts), plus the mock URL; a small `demo/pick_jobs.py` regenerates it. *Needs from you:* N. **Recommended:** 5 real Greenhouse jobs across 5 companies + the mock form.
+- [x] **Task 24: `freeze-the-job-set`** (done: this PR) — the three agents must run the same jobs. `demo/jobs.json` lists N real Greenhouse URLs picked with a fixed seed from the public boards API (`?questions=true` kept for question texts), plus the mock URL; a small `demo/pick_jobs.py` regenerates it. *Needs from you:* N. **Recommended:** 5 real Greenhouse jobs across 5 companies + the mock form.
   - *Acceptance criteria:*
     - [ ] the same seed gives the same list; the file records seed, date and board names
     - [ ] every URL is on a Greenhouse host the domain check accepts after redirects (canonical `job-boards.greenhouse.io` form)
