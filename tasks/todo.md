@@ -79,7 +79,7 @@ Context: tasks/plan.md · one branch + one PR per task · user approves every me
   - Deps: Tasks 15–16 · Scope: S
 
 ### Checkpoint F — one-command exit check (user present, PAID)
-- [ ] Fresh profile in `~/.jobagent/` + one real URL: unknown family learns and fills; a second run makes 0 learn calls; numbers logged in `PHASES.md`; user approves
+- [x] Fresh profile in `~/.jobagent/` + one real URL: unknown family learns and fills; a second run makes 0 learn calls; numbers logged in `PHASES.md`; user approves
 
 ## Phase 3c — Close the known issues (decisions first)
 - [x] **Task 18: add-dockerfile-and-smoke-run** — Dockerfile + mock smoke run in the container (no key, no cost); logged in `PHASES.md`
