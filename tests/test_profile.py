@@ -18,6 +18,7 @@ SENSITIVE_CATEGORIES = {
     "lgbtq",
     "pronouns",
     "criminal_record",
+    "consent_demographic_data",  # Task 19: the user's setting for the demographic-data consent box
 }
 
 

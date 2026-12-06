@@ -1168,3 +1168,75 @@ def test_baseline_a_does_not_record_free_text_the_templates_answer(tmp_path: Pat
     fields = {step.field for step in builder.build().steps}
     assert "Why do you want to work here?" not in fields
     assert {"Full name", "Resume"} <= fields  # everything else is still learned
+
+
+# ── Task 19: demographic-data consent is a profile setting, never an AI answer ──
+
+CONSENT_LABEL = "I consent to the collection of my voluntary demographic data"
+CONSENT_PAGE = f"""<!doctype html>
+<html><body>
+<form>
+  <label for="full_name">Full name</label><input id="full_name" name="full_name" required>
+  <label for="consent"><input id="consent" name="consent" type="checkbox" required> {CONSENT_LABEL}</label>
+  <button type="submit">Submit application</button>
+</form>
+</body></html>
+"""
+
+
+@pytest.fixture
+def consent_url(tmp_path: Path):
+    (tmp_path / "index.html").write_text(CONSENT_PAGE, encoding="utf-8")
+    handler = partial(SimpleHTTPRequestHandler, directory=str(tmp_path))
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{server.server_address[1]}/index.html"
+    server.shutdown()
+
+
+def test_sensitive_key_matches_only_demographic_consent() -> None:
+    assert _sensitive_key(CONSENT_LABEL) == "consent_demographic_data"
+    assert _sensitive_key("I consent to the use of my self-identification data") == "consent_demographic_data"
+    assert _sensitive_key("Demographic survey: I give my consent") == "consent_demographic_data"
+    # other consent boxes are out of scope (edge-cases.md #13)
+    assert _sensitive_key("I consent to the privacy policy") is None
+    assert _sensitive_key("I consent to data retention for 2 years") is None
+    assert _sensitive_key("Voluntary self-identification survey") is None
+
+
+def _consent_agent(client: LLMClient, session: BrowserSession, run_id: str, consent: str | None) -> BaselineA:
+    profile = config.load_profile(config.TEST_PROFILE_PATH)
+    profile["sensitive"].pop("consent_demographic_data", None)
+    if consent is not None:
+        profile["sensitive"]["consent_demographic_data"] = consent
+    return BaselineA(client=client, session=session, profile=profile, run_id=run_id)
+
+
+def test_consent_checkbox_filled_from_profile_with_no_llm_call(tmp_path: Path, consent_url: str) -> None:
+    script = [
+        json.dumps({"action": "fill_text", "field": "Full name", "value": "Jordan Example"}),
+        json.dumps({"action": "click", "field": "Submit application"}),
+    ]
+    client, sdk = _script_client(tmp_path, "consent-set", script)
+    with BrowserSession(expected_domain="127.0.0.1", allow_submit=False) as session:
+        gate = _consent_agent(client, session, "consent-set", "Yes").run(consent_url)
+        assert session.page.is_checked("#consent")
+    assert gate.ok, gate.failed_checks
+    assert sdk.chat.completions.create.call_count == 2  # name + click only
+    for call in sdk.chat.completions.create.call_args_list:
+        assert "consent" not in json.dumps(call.kwargs["messages"]).lower()
+
+
+def test_consent_missing_setting_leaves_box_empty_and_run_not_ok(tmp_path: Path, consent_url: str) -> None:
+    script = [
+        json.dumps({"action": "fill_text", "field": "Full name", "value": "Jordan Example"}),
+        json.dumps({"action": "click", "field": "Submit application"}),
+    ]
+    client, sdk = _script_client(tmp_path, "consent-missing", script)
+    with BrowserSession(expected_domain="127.0.0.1", allow_submit=False) as session:
+        gate = _consent_agent(client, session, "consent-missing", None).run(consent_url)
+        assert not session.page.is_checked("#consent")
+    assert not gate.ok
+    assert sdk.chat.completions.create.call_count <= 2  # the AI is never asked about the box
+    for call in sdk.chat.completions.create.call_args_list:
+        assert "consent" not in json.dumps(call.kwargs["messages"]).lower()

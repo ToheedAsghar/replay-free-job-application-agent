@@ -75,6 +75,14 @@ SENSITIVE_MARKERS: dict[str, tuple[str, str]] = {
     "pronoun": (r"\bpronouns?\b", "pronouns"),
     "criminal": (r"\bcriminals?\b", "criminal_record"),
     "conviction": (r"\bconvictions?\b", "criminal_record"),
+    # Demographic-data consent only (edge-cases.md #13): "consent" within 120 chars of
+    # demographic / self-identif / voluntary, either order. A privacy-policy or
+    # data-retention consent box is NOT matched. The user sets it; the AI never answers it.
+    "demographic consent": (
+        r"\bconsent\b.{0,120}\b(?:demographic|self-identif\w*|voluntary)\b"
+        r"|\b(?:demographic|self-identif\w*|voluntary)\b.{0,120}\bconsent\b",
+        "consent_demographic_data",
+    ),
 }
 
 
@@ -671,7 +679,8 @@ class BaselineA:
                 if state is PageState.PAGE_COMPLETE:
                     # verify against the profile BEFORE the submit click replaces the page
                     problems = self._final_problems(index, filled, required)
-                    fixable = {k: v for k, v in problems.items() if k not in failed}
+                    # V6: a sensitive field the code could not fill is never handed to the AI to "fix"
+                    fixable = {k: v for k, v in problems.items() if k not in failed and _sensitive_key(k) is None}
                     if fixable:
                         verified = False
                         for key in fixable:

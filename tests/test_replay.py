@@ -951,3 +951,75 @@ def test_template_question_without_context_stays_unfilled_and_is_never_asked(
     result = executor.run(form_url)
     assert "Why do you want to work here?" in result.unfilled
     assert asked == []  # a wrong company name must never be invented or saved
+
+
+# ── Task 19: demographic-data consent on replay — profile setting, never AI, never saved ──
+
+_CONSENT_FORM = """<!doctype html><html><body><form>
+  <label for="n">Full name</label><input id="n" name="n">
+  <label><input id="consent" name="consent" type="checkbox" aria-required="true">
+    I consent to the collection of my voluntary demographic data</label>
+  <button type="submit">Submit application</button>
+</form></body></html>"""
+
+
+def _consent_replay(sessions, tmp_path: Path, consent: str | None):
+    from jobagent.matcher import QuestionMatcher, QuestionResolver, load_canonical
+
+    (tmp_path / "index.html").write_text(_CONSENT_FORM, encoding="utf-8")
+    handler = partial(SimpleHTTPRequestHandler, directory=str(tmp_path))
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{server.server_address[1]}/index.html"
+    try:
+        profile = load_profile(TEST_PROFILE_PATH)
+        profile["sensitive"].pop("consent_demographic_data", None)
+        if consent is not None:
+            profile["sensitive"]["consent_demographic_data"] = consent
+        with BrowserSession(expected_domain="127.0.0.1") as probe:
+            probe.goto(url)
+            family = ats_family(url, probe.snapshot())
+        store = PlaybookStore(root=tmp_path / "store")
+        store.save(PlaybookBuilder(family, profile_fingerprint(profile)).build())
+
+        asked: list[str] = []
+
+        def ask(question: str, feedback: str | None) -> str:
+            asked.append(question)
+            raise AssertionError("the AI must never be asked about consent")
+
+        resolver = QuestionResolver(
+            matcher=QuestionMatcher(profile=profile, canonical=load_canonical()),
+            store=store,
+            profile=profile,
+            ask=ask,
+        )
+        session = sessions(expected_domain="127.0.0.1")
+        executor = ReplayExecutor(
+            session=session,
+            store=store,
+            templates=FreeTextTemplates(profile["templates"]),
+            profile=profile,
+            matcher=resolver.answer,
+            ask_matcher=lambda question: asked.append(question),  # records, answers nothing
+        )
+        result = executor.run(url)
+        return result, session.page.is_checked("#consent"), asked, store.load_answers(profile_fingerprint(profile))
+    finally:
+        server.shutdown()
+
+
+def test_replay_fills_consent_from_profile_without_ai_or_saving(sessions, tmp_path: Path) -> None:
+    result, checked, asked, saved = _consent_replay(sessions, tmp_path, "Yes")
+    assert checked
+    assert asked == []
+    assert saved == {}  # no consent answer is written to answers-*.json
+    assert any(a.field.startswith("I consent") for a in result.actions)
+
+
+def test_replay_missing_consent_setting_leaves_box_empty_and_run_not_ok(sessions, tmp_path: Path) -> None:
+    result, checked, asked, saved = _consent_replay(sessions, tmp_path, None)
+    assert not checked
+    assert asked == []  # honest failure: no AI fallback for a sensitive field (V6)
+    assert saved == {}
+    assert not result.ok

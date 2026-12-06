@@ -69,7 +69,7 @@ These amendments were required at review and are part of this spec from day one:
 ### V6 — Sensitive categories: fixed answers only, never AI
 
 - **ID:** V6
-- **Trigger:** two points — (1) when building anything the AI sees (prompt, snapshot sent for a decision), and (2) when accepting an AI response — for any question in a sensitive category: gender, race, disability, veteran status, salary, how-did-you-hear, LGBTQ, pronouns, criminal record/conviction.
+- **Trigger:** two points — (1) when building anything the AI sees (prompt, snapshot sent for a decision), and (2) when accepting an AI response — for any question in a sensitive category: gender, race, disability, veteran status, salary, how-did-you-hear, LGBTQ, pronouns, criminal record/conviction, and consent to demographic-data collection (a user-set profile value; narrow pattern, other consent boxes are not covered).
 - **Behavior:**
   1. **Never asked** — sensitive questions **and their answers** are excluded from everything the AI is shown: the question text in prompts and snapshots, `profile["sensitive"]` itself, and already-filled sensitive values. They are answered by code from the fixed profile values, and **zero LLM calls** are metered for them.
   2. **Never accepted** — AI output naming a sensitive field is rejected before use, exactly as if it had failed V1.

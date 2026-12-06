@@ -852,6 +852,8 @@ class ReplayExecutor:
                 if key in filled or key in failed_keys or key not in index:
                     continue
                 entry = index[key]
+                if _sensitive_key(key) or _field_is_sensitive(entry):
+                    continue  # V6: no profile value → stays unfilled and reported, never asked
                 if self._has_playbook_candidate(key, entry, matched_keys, unmatched_steps):
                     continue
                 if self.guard is not None:
