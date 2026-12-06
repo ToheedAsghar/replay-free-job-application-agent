@@ -180,3 +180,102 @@ def test_runs_dir_env_moves_both_logs_together(tmp_path: Path) -> None:
         check=True,
     )
     assert default.stdout.split()[0].endswith("storage/runs/tokens.jsonl")
+
+
+# ── Task 38: the transfer table ──
+
+JOB_3 = "https://job-boards.greenhouse.io/figma/jobs/3"
+
+
+def _metered(path: Path, rows: list[tuple[str, str, int]]) -> None:
+    """(run_id, purpose, tokens) rows; cost is tokens / 1e6."""
+    with path.open("a", encoding="utf-8") as fh:
+        for run_id, purpose, tokens in rows:
+            fh.write(
+                json.dumps(
+                    {
+                        "run_id": run_id,
+                        "purpose": purpose,
+                        "model": "gpt-4o-mini",
+                        "prompt_tokens": tokens,
+                        "completion_tokens": 0,
+                        "cost_usd": tokens / 1e6,
+                        "latency_ms": 1.0,
+                        "timestamp": 0.0,
+                        "error": None,
+                    }
+                )
+                + "\n"
+            )
+
+
+def _transfer_files(tmp_path: Path) -> tuple[Path, Path]:
+    tokens, manifests = tmp_path / "tokens.jsonl", tmp_path / "manifests.jsonl"
+    _metered(tokens, [("learn1", "step-decision", 10_000), ("t2", "new-question", 300), ("t3", "repair", 900)])
+    _metered(tokens, [("t3", "new-question", 200), ("a2", "step-decision", 5_000), ("a3", "step-decision", 6_000)])
+    _manifest(manifests, agent="ours", leg="learn", job=JOB_1, run_id="learn1", ok=True)
+    _manifest(manifests, agent="ours", leg="replay", job=JOB_1, run_id="r1", ok=True, required=(5, 5))
+    _manifest(manifests, agent="ours", leg="replay", job=JOB_2, run_id="t2", ok=True, required=(6, 6))
+    _manifest(manifests, agent="ours", leg="replay", job=JOB_2, run_id="s2", ok=True, required=(6, 6))
+    _manifest(
+        manifests,
+        agent="ours",
+        leg="replay",
+        job=JOB_3,
+        run_id="t3",
+        ok=False,
+        failed_checks=["required_fields_correct", "field:Office*"],
+        required=(3, 4),
+    )
+    _manifest(manifests, agent="baseline_a", job=JOB_2, run_id="a2", ok=True)
+    _manifest(manifests, agent="baseline_a", job=JOB_3, run_id="a3", ok=False)
+    return tokens, manifests
+
+
+def test_transfer_rows_come_from_the_run_files_with_job_1_as_the_reference(tmp_path: Path) -> None:
+    tokens, manifests = _transfer_files(tmp_path)
+    data = report.build_transfer(tokens_path=tokens, manifest_path=manifests)
+    assert data["job1"] == {"job": JOB_1, "tokens": 10_000}
+    first, second = data["rows"]
+    assert (first["job"], first["tokens"], first["new_question_calls"], first["repair_calls"]) == (JOB_2, 300, 1, 0)
+    assert first["savings_pct"] == 97.0 and first["meets_95"] is True
+    assert first["same_state"] == {"ok": True, "tokens": 0, "calls": 0}
+    assert first["baseline_a"] == {"ok": True, "tokens": 5_000}
+    assert (second["tokens"], second["new_question_calls"], second["repair_calls"]) == (1_100, 1, 1)
+    assert second["required"] == (3, 4) and second["ok"] is False
+    assert second["meets_95"] is None  # a failed transfer is not scored against the token target
+    assert second["same_state"] is None  # not run: shown as such, never as zero
+    assert data["success"] == {"transfer": 1, "baseline_a": 1, "jobs": 2}
+
+
+def test_transfer_savings_is_undefined_when_job_1_used_no_tokens(tmp_path: Path) -> None:
+    tokens, manifests = tmp_path / "tokens.jsonl", tmp_path / "manifests.jsonl"
+    tokens.write_text("")
+    _manifest(manifests, agent="ours", leg="learn", job=JOB_1, run_id="learn1", ok=True)
+    _manifest(manifests, agent="ours", leg="replay", job=JOB_2, run_id="t2", ok=True, required=(2, 2))
+    row = report.build_transfer(tokens_path=tokens, manifest_path=manifests)["rows"][0]
+    assert row["savings_pct"] is None and row["meets_95"] is None
+
+
+def test_transfer_markdown_flags_every_missed_target(tmp_path: Path) -> None:
+    tokens, manifests = _transfer_files(tmp_path)
+    md = report.transfer_markdown(report.build_transfer(tokens_path=tokens, manifest_path=manifests))
+    assert JOB_2 in md and JOB_3 in md  # failures included
+    assert "field:Office*" in md and "3 of 4" in md
+    assert "97.0%" in md and "not run" in md
+    assert "MISSED" not in md.split("Targets")[1].split("\n")[1]  # ≥95%: the one passing transfer met it
+    assert "transfer success 1 of 2, Baseline A 1 of 2: MET" in md
+    assert report.build_transfer(tokens_path=tmp_path / "none", manifest_path=tmp_path / "none")["rows"] == []
+
+
+def test_transfer_markdown_flags_a_token_miss_and_a_success_miss(tmp_path: Path) -> None:
+    tokens, manifests = tmp_path / "tokens.jsonl", tmp_path / "manifests.jsonl"
+    _metered(tokens, [("learn1", "step-decision", 1_000), ("t2", "new-question", 500)])
+    _manifest(manifests, agent="ours", leg="learn", job=JOB_1, run_id="learn1", ok=True)
+    _manifest(manifests, agent="ours", leg="replay", job=JOB_2, run_id="t2", ok=True, required=(2, 2))
+    _manifest(manifests, agent="ours", leg="replay", job=JOB_3, run_id="t3", ok=False, required=(1, 2))
+    _manifest(manifests, agent="baseline_a", job=JOB_2, run_id="a2", ok=True)
+    _manifest(manifests, agent="baseline_a", job=JOB_3, run_id="a3", ok=True)
+    md = report.transfer_markdown(report.build_transfer(tokens_path=tokens, manifest_path=manifests))
+    assert "MISSED: ≥95% fewer tokens than Job 1" in md and "50.0%" in md
+    assert "transfer success 1 of 2, Baseline A 2 of 2: MISSED" in md

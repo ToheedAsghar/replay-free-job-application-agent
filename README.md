@@ -79,6 +79,7 @@ python demo/scenario3_something_new.py      # a paraphrased fact is free, a temp
 python demo/scenario4_broken.py             # learn, break the page, heal it with one call, replay free (paid, about $0.008)
 JOBAGENT_RUNS_DIR=storage/runs-comparison python demo/scenario5_baselines.py   # three agents on the frozen jobs (paid, about $0.065)
 bash demo/run_all.sh                        # all five, then docs/metrics.md
+JOBAGENT_RUNS_DIR=storage/runs-transfer python demo/scenario6_transfer.py   # transfer: learn one company's form, replay it on the other four (paid; not in run_all.sh)
 ```
 
 The results of one full run are in [`docs/metrics.md`](docs/metrics.md) (generated from the run files, never edited by hand). The 5 real jobs are frozen in `demo/jobs.json` (`python demo/pick_jobs.py` regenerates them with the same seed). A script for recording the video is in [`docs/demo-script.md`](docs/demo-script.md).
@@ -179,6 +180,7 @@ Replay paths are pure code — given the same form and playbook, two runs produc
 │   ├── scenario1_new_site.py … scenario3_something_new.py   # Learn once · free identical replay · something new
 │   ├── scenario4_broken.py             # Broken-flow demo: learn → soft break → hard break → heal → replay
 │   ├── scenario5_baselines.py          # The three agents on the frozen jobs → docs/metrics.md
+│   ├── scenario6_transfer.py           # Transfer: one learned playbook on the other companies' forms → docs/transfer.md
 │   ├── run_all.sh                      # Scenarios 1–5 in order
 │   ├── measure_snapshot.py             # Snapshot vs full page, in tokens (no model call)
 │   └── driver_common.py                # Shared checks and parsers for the drivers

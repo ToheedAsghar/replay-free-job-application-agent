@@ -33,9 +33,13 @@ def append_manifest(
     wall_seconds: float,
     leg: str = "single",
     determinism: str | None = None,
+    required: tuple[int, int] | None = None,
     path: Path = DEFAULT_MANIFEST_PATH,
 ) -> dict[str, Any]:
-    """Append one row and return it. `leg` is "learn", "replay" or "single"; determinism only where measured."""
+    """Append one row and return it. `leg` is "learn", "replay" or "single"; determinism only where measured.
+
+    `required` is (filled, total) of the page's required fields where the run measured it (a replay, Task 38).
+    """
     if agent not in AGENTS:
         raise ValueError(f"unknown agent {agent!r} — known: {list(AGENTS)}")
     row = {
@@ -47,6 +51,8 @@ def append_manifest(
         "failed_checks": list(failed_checks),
         "wall_seconds": float(wall_seconds),
         "determinism": determinism,
+        "required_filled": None if required is None else int(required[0]),
+        "required_total": None if required is None else int(required[1]),
         "timestamp": time.time(),
     }
     path.parent.mkdir(parents=True, exist_ok=True)

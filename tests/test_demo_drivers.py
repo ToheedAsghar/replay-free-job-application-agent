@@ -46,6 +46,24 @@ def test_parse_apply_reads_the_numbers_the_command_prints() -> None:
     assert len(parsed["actions"]) == 2
 
 
+def test_parse_apply_reads_required_fields_and_the_new_action_sources() -> None:
+    out = (
+        "--- replay (ats_family: greenhouse) ---\n"
+        "  Country*: select_option='United States +1' [playbook]\n"
+        "  Pronouns *: select_option='They/them/theirs' [profile]\n"
+        "  Office*: select_option='Remote' [asked]\n"
+        "  Office 2*: select_option='Remote' [saved]\n"
+        "  ok: False\n"
+        "required fields: 11 of 13 filled\n"
+        "replay LLM calls: 1, tokens: 300, cost $0.000050\n"
+        "success gate: ok=False failed_checks=['required_fields_correct', 'field:X']\n"
+    )
+    parsed = common.parse_apply(out)
+    assert parsed["required"] == (11, 13)
+    assert len(parsed["actions"]) == 4  # dropdown sources (Phase 5) are action lines too
+    assert common.parse_apply(APPLY_OUT)["required"] is None
+
+
 def test_parse_apply_on_a_known_family_has_no_learn_leg() -> None:
     parsed = common.parse_apply("ats_family: x\nreplay LLM calls: 0, tokens: 0, cost $0.000000\n")
     assert not parsed["learned"] and parsed["learn_ok"] is None and parsed["gate_ok"] is None
@@ -151,3 +169,17 @@ def test_scenario2_replays_only_jobs_that_were_learned_and_passed() -> None:
     ]
     assert driver.learned_jobs(manifests) == ["https://x/affirm"]
     assert driver.learned_jobs([]) == []
+
+
+def test_scenario6_compares_attempts_by_field_action_and_value_not_by_source() -> None:
+    scenario6 = _load("scenario6_transfer")
+    first = ["  Office*: select_option='Remote' [asked]", "  Email: fill_text='a@b.c' [playbook]"]
+    second = ["  Office*: select_option='Remote' [saved]", "  Email: fill_text='a@b.c' [playbook]"]
+    assert scenario6.same_actions(first, second)
+    assert not scenario6.same_actions(first, ["  Office*: select_option='New York' [saved]", second[1]])
+
+
+def test_scenario6_refuses_to_run_without_its_own_run_logs(monkeypatch, capsys) -> None:
+    monkeypatch.delenv("JOBAGENT_RUNS_DIR", raising=False)
+    assert _load("scenario6_transfer").main([]) == 2
+    assert "JOBAGENT_RUNS_DIR" in capsys.readouterr().out

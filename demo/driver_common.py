@@ -81,7 +81,7 @@ def run_cli(args: list[str], *, echo: bool = False) -> subprocess.CompletedProce
 
 # ── parsers (unit-tested on sample output) ────────────────────────────
 
-ACTION_LINE = re.compile(r"^  .+: \w+=.* \[(?:playbook|template|matcher)\]$", re.MULTILINE)
+ACTION_LINE = re.compile(r"^  .+: \w+=.* \[(?:playbook|template|matcher|profile|saved|asked)\]$", re.MULTILINE)
 
 
 def parse_replay(stdout: str) -> dict[str, Any]:
@@ -97,7 +97,9 @@ def parse_apply(stdout: str) -> dict[str, Any]:
     replay = re.search(r"replay LLM calls: (\d+), tokens: (\d+), cost \$([\d.]+)", stdout)
     gate = re.search(r"^success gate: ok=(True|False)", stdout, re.MULTILINE)
     learn = re.search(r"^learn gate: ok=(True|False)", stdout, re.MULTILINE)
+    required = re.search(r"^required fields: (\d+) of (\d+) filled$", stdout, re.MULTILINE)
     return {
+        "required": None if required is None else (int(required.group(1)), int(required.group(2))),
         "learned": learn is not None,
         "learn_ok": None if learn is None else learn.group(1) == "True",
         "replay_calls": None if replay is None else int(replay.group(1)),

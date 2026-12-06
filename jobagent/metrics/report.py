@@ -136,6 +136,128 @@ def to_markdown(data: dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
+# ── Task 38: transfer (a playbook learned on one company's form, replayed on another's) ──
+
+TOKEN_TARGET_PCT = 95.0  # ≥95% fewer tokens than Job 1 per passing transfer (docs/plan.md)
+
+
+def build_transfer(
+    *, tokens_path: Path = DEFAULT_METER_PATH, manifest_path: Path = DEFAULT_MANIFEST_PATH
+) -> dict[str, Any]:
+    """The transfer table, from one scenario-6 run folder only.
+
+    Job 1 is the job of the first passing `ours` learn row; its learn tokens are the reference. Every other
+    job's first `ours` replay row is its transfer (the first attempt), the second its same-state replay.
+    Baseline A is that job's last `baseline_a` row. Something not run is None, never zero.
+    """
+    meter = _meter_rows(tokens_path)
+    manifests = read_manifests(manifest_path)
+    ours = [row for row in manifests if row["agent"] == "ours"]
+    learn = next((row for row in ours if row["leg"] == "learn" and row["ok"]), None)
+    if learn is None:
+        return {"job1": None, "rows": [], "success": {"transfer": 0, "baseline_a": 0, "jobs": 0}}
+
+    def metered(run_id: str) -> list[dict[str, Any]]:
+        return meter.get(run_id, [])
+
+    def tokens(run_id: str) -> int:
+        return sum(m["prompt_tokens"] + m["completion_tokens"] for m in metered(run_id))
+
+    job1 = {"job": learn["job"], "tokens": tokens(learn["run_id"])}
+    replays: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for row in ours:
+        if row["leg"] == "replay" and row["job"] != job1["job"]:
+            replays[row["job"]].append(row)
+    baseline = {row["job"]: row for row in manifests if row["agent"] == "baseline_a"}
+    rows = []
+    for job, attempts in replays.items():
+        first = attempts[0]
+        used = metered(first["run_id"])
+        spent = tokens(first["run_id"])
+        savings = None if job1["tokens"] == 0 else 100.0 * (1 - spent / job1["tokens"])
+        same = attempts[1] if len(attempts) > 1 else None
+        base = baseline.get(job)
+        required = first.get("required_total")
+        rows.append(
+            {
+                "job": job,
+                "ok": first["ok"],
+                "failed_checks": first["failed_checks"],
+                "tokens": spent,
+                "calls": len(used),
+                "new_question_calls": sum(1 for m in used if m["purpose"] == "new-question"),
+                "repair_calls": sum(1 for m in used if m["purpose"] == "repair"),
+                "usd": sum(m["cost_usd"] for m in used),
+                "seconds": first["wall_seconds"],
+                "required": None if required is None else (first["required_filled"], required),
+                "savings_pct": savings,
+                # scored only for a passing transfer, and only when Job 1 gives a reference
+                "meets_95": None if (savings is None or not first["ok"]) else savings >= TOKEN_TARGET_PCT,
+                "same_state": None
+                if same is None
+                else {"ok": same["ok"], "tokens": tokens(same["run_id"]), "calls": len(metered(same["run_id"]))},
+                "baseline_a": None if base is None else {"ok": base["ok"], "tokens": tokens(base["run_id"])},
+            }
+        )
+    success = {
+        "transfer": sum(1 for row in rows if row["ok"]),
+        "baseline_a": sum(1 for row in rows if row["baseline_a"] and row["baseline_a"]["ok"]),
+        "jobs": len(rows),
+    }
+    return {"job1": job1, "rows": rows, "success": success}
+
+
+def _gate(ok: bool) -> str:
+    return "pass" if ok else "FAIL"
+
+
+def transfer_markdown(data: dict[str, Any]) -> str:
+    """The transfer table; every job is shown, failures included, and every missed target is flagged."""
+    if data["job1"] is None:
+        return "No transfer: no job was learned (no passing learn row).\n"
+    job1 = data["job1"]
+    lines = [
+        f"Job 1 (learned): {job1['job']} — {job1['tokens']} tokens. Jobs 2–5: one first attempt each, replaying "
+        "Job 1's playbook (no learn fallback).",
+        "",
+        "| Job | Gate | Required filled | Tokens | Calls (new-question / repair) | $ | Time (s) "
+        "| Fewer tokens than Job 1 | Same-state replay | Baseline A | Failed checks |",
+        "|---|---|---|---|---|---|---|---|---|---|---|",
+    ]
+    for row in data["rows"]:
+        required = NOT_RUN if row["required"] is None else f"{row['required'][0]} of {row['required'][1]}"
+        savings = "undefined (Job 1 used 0 tokens)" if row["savings_pct"] is None else f"{row['savings_pct']:.1f}%"
+        same = row["same_state"]
+        same_cell = NOT_RUN if same is None else f"{_gate(same['ok'])}, {same['calls']} calls, {same['tokens']} tokens"
+        base = row["baseline_a"]
+        base_cell = NOT_RUN if base is None else f"{_gate(base['ok'])}, {base['tokens']} tokens"
+        lines.append(
+            f"| {row['job']} | {_gate(row['ok'])} | {required} | {row['tokens']} | {row['calls']} "
+            f"({row['new_question_calls']} / {row['repair_calls']}) | {row['usd']:.6f} | {row['seconds']:.1f} "
+            f"| {savings} | {same_cell} | {base_cell} | {'; '.join(row['failed_checks']) or '—'} |"
+        )
+    lines += ["", "Targets:"]
+    passing = [row for row in data["rows"] if row["ok"]]
+    misses = [row for row in passing if row["meets_95"] is False]
+    unscored = [row for row in passing if row["meets_95"] is None]
+    if misses:
+        for row in misses:
+            lines.append(f"- MISSED: ≥95% fewer tokens than Job 1 on {row['job']} ({row['savings_pct']:.1f}%)")
+    elif not passing:
+        lines.append("- MISSED: ≥95% fewer tokens than Job 1 — no transfer passed, so none could meet it")
+    elif unscored:
+        lines.append("- ≥95% fewer tokens than Job 1: undefined (Job 1 used 0 tokens)")
+    else:
+        lines.append(f"- ≥95% fewer tokens than Job 1 per passing transfer: MET ({len(passing)} of {len(passing)})")
+    success = data["success"]
+    verdict = "MET" if success["transfer"] >= success["baseline_a"] else "MISSED"
+    lines.append(
+        f"- transfer success {success['transfer']} of {success['jobs']}, "
+        f"Baseline A {success['baseline_a']} of {success['jobs']}: {verdict}"
+    )
+    return "\n".join(lines) + "\n"
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Render the three-way metrics table from the run files")
     parser.add_argument("--tokens", type=Path, default=DEFAULT_METER_PATH)

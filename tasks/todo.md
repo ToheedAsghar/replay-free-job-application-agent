@@ -141,7 +141,7 @@ Context: tasks/plan.md Phase 5 · stacked local branches (no `gh` on this machin
 ### Checkpoint J — dropdowns on the real form (user present; learn is PAID, about $0.002)
 - [ ] Free: fixture tests green; dropdown fill on the real Affirm form with no model call. Paid: learn + 2 replays on Affirm 8017286003, all 6 dropdowns filled or named in the gate, replays 0 calls and IDENTICAL
 
-- [ ] **Task 38: add-transfer-scenario** — `demo/scenario6_transfer.py`: one shared store, Job 1 by a fixed rule, ONE first attempt on Jobs 2–5, Baseline A on the same 4 jobs, a same-state second attempt for determinism; transfer table in `jobagent/metrics/report.py`
+- [x] **Task 38: add-transfer-scenario** — `demo/scenario6_transfer.py`: one shared store, Job 1 by a fixed rule, ONE first attempt on Jobs 2–5, Baseline A on the same 4 jobs, a same-state second attempt for determinism; transfer table in `jobagent/metrics/report.py`
   - Deps: Checkpoint J · Scope: M
 
 ### Checkpoint K — transfer run (user present, PAID; cost stated first)
