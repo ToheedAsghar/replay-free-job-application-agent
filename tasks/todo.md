@@ -119,4 +119,4 @@ Context: tasks/plan.md · one branch + one PR per task · user approves every me
   - Deps: Tasks 17, 18, 28, 30 · Scope: M
 
 ### Checkpoint I — Phase 4 exit check (user present)
-- [ ] Lint + tests green; Docker smoke logged; research doc ≤5pp with 8 answers; `docs/metrics.md` generated; README commands verified; `PHASES.md` Phase 4 logged; user approves the package
+- [x] Lint + tests green; Docker smoke logged; research doc ≤5pp with 8 answers; `docs/metrics.md` generated; README commands verified; `PHASES.md` Phase 4 logged; user approves the package
