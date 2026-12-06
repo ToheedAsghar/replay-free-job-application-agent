@@ -72,7 +72,7 @@ Determinism: two replays of the same job produce **identical intent/value action
 (asserted in tests — `ReplayResult` equality is the assertion). Measured replay figures
 (`PHASES.md`): the learned Affirm form replays with **0 meter rows, `ok` on both attempts, IDENTICAL
 logs of 12 actions** (scenario 2); in the comparison run every replay (3 jobs) cost **0 tokens, 0 calls
-and 3.2 s on average**, against 36.2 s and 33,191 tokens for the learn leg. A new question costs exactly
+and 3.2 s on average** (measured before the replay settle wait, which adds at least 0.5 s to a replay; tokens, calls and dollars are unaffected), against 36.2 s and 33,191 tokens for the learn leg. A new question costs exactly
 one call: 426 tokens, $0.000075, then 0 on the re-run (scenario 3).
 
 ## Q3 — Similar enough: how does it decide a new task is close enough to reuse what it learned?
@@ -176,6 +176,8 @@ one job, with learn and replay summed.
 
 What it shows, and what it does not:
 
+- **The replay time (3.2 s) predates the replay settle wait** (PR #39: a quiet-network wait, capped at 5 s, plus a 500 ms
+  hold), so a replay now takes at least 0.5 s longer; it was not re-measured.
 - **Ours is not cheaper on a job's first run, by construction:** the learn leg is Baseline A recording a
   playbook (affirm: 12,466 vs 12,368 tokens). The claim is the last row: a replay costs nothing.
 - **Baseline B was the cheapest per run in this sample** (about 12× fewer tokens than A) and passed
