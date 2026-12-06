@@ -57,7 +57,7 @@
     "lgbtq": "Prefer not to say",
     "pronouns": "they/them",
     "criminal_record": "No",
-    "consent_demographic_data": "No"
+    "consent_demographic_data": "Yes"
   },
   "templates": {
     "why_this_role": "I am excited about the {role} role at {company} because my experience aligns with the team's work.",

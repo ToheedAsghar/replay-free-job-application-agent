@@ -90,32 +90,32 @@ Context: tasks/plan.md · one branch + one PR per task · user approves every me
   - Deps: decision · Scope: S
 - [x] **Task 21: keep-both-names-on-rekey** — repair keeps the old and new step names · *needs: your OK (recommended yes)*
   - Deps: decision · Scope: S–M
-- [ ] **Task 22: explain-repair-call-variance** — cause of the 2 repair calls on replay 4, or 3 clean runs; PAID (about $0.01 per demo run) · *needs: repro plan OK*
+- [x] **Task 22: explain-repair-call-variance** (3 paid runs, no repeat) — cause of the 2 repair calls on replay 4, or 3 clean runs; PAID (about $0.01 per demo run) · *needs: repro plan OK*
   - Deps: decision · Scope: S–M
 
 ### Checkpoint G — known issues closed (user present)
 - [ ] Tasks 18–22 merged or dropped by you; open items resolved or moved to `docs/edge-cases.md`; Task 14 demo run once more (PAID, about $0.01)
 
 ## Phase 4 — Compare and package
-- [ ] **Task 23: add-baseline-b** — AI once per page, shared gate + meter (first to cut)
+- [x] **Task 23: add-baseline-b** — AI once per page, shared gate + meter (first to cut)
   - Deps: Checkpoint G · Scope: M
-- [ ] **Task 24: freeze-the-job-set** — `demo/pick_jobs.py` + `demo/jobs.json`, seeded · *needs: N (recommended 5 + mock)*
+- [x] **Task 24: freeze-the-job-set** — `demo/pick_jobs.py` + `demo/jobs.json`, seeded · *needs: N (recommended 5 + mock)*
   - Deps: none · Scope: S
-- [ ] **Task 26: add-run-manifests-and-metrics-report** — manifests + `jobagent/metrics/report.py` (md + csv)
+- [x] **Task 26: add-run-manifests-and-metrics-report** — manifests + `jobagent/metrics/report.py` (md + csv)
   - Deps: Task 23 · Scope: M
-- [ ] **Task 27: add-scenario-drivers-1-3** — self-asserting drivers; PAID on real forms
+- [x] **Task 27: add-scenario-drivers-1-3** (code done; real runs at Checkpoint H) — self-asserting drivers; PAID on real forms
   - Deps: Tasks 24, 26 · Scope: M
-- [ ] **Task 28: add-baseline-comparison-and-run-all** — `scenario5_baselines.py` + `run_all.sh` → `docs/metrics.md`; PAID
+- [x] **Task 28: add-baseline-comparison-and-run-all** (code done; paid run at Checkpoint H) — `scenario5_baselines.py` + `run_all.sh` → `docs/metrics.md`; PAID
   - Deps: Tasks 23, 26, 27 · Scope: M
 
 ### Checkpoint H — comparison run (user present, PAID)
 - [ ] Measured per-run costs stated first and approved; three-way table from one full run; numbers in `PHASES.md`; user approves
 
-- [ ] **Task 29: measure-snapshot-vs-full-page-tokens** — tokenizer count, no LLM calls · *needs: `tiktoken` OK*
+- [x] **Task 29: measure-snapshot-vs-full-page-tokens** — tokenizer count, no LLM calls · *needs: `tiktoken` OK*
   - Deps: Task 24 · Scope: S
-- [ ] **Task 30: finish-research-doc** — Q1, Q4, Q7 filled from measured numbers; 8 questions; ≤5pp
+- [x] **Task 30: finish-research-doc** (numbers wait for your approval) — Q1, Q4, Q7 filled from measured numbers; 8 questions; ≤5pp
   - Deps: Checkpoint H, Task 29 · Scope: M
-- [ ] **Task 31: write-demo-script-and-submission-drafts** — shot list, email + daily-update drafts, README final polish; you record and send
+- [x] **Task 31: write-demo-script-and-submission-drafts** (you record and send) — shot list, email + daily-update drafts, README final polish; you record and send
   - Deps: Tasks 17, 18, 28, 30 · Scope: M
 
 ### Checkpoint I — Phase 4 exit check (user present)

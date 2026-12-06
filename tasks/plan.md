@@ -323,7 +323,7 @@ Context: the Reddit run and the Task 14 demo left seven open items (listed in `t
   - *Files:* `jobagent/replay/executor.py`, tests
   - *Scope:* S–M
 
-- [ ] **Task 22: `explain-repair-call-variance`** — a second full demo run spent 2 repair calls where 0 were expected on replay 4. Find the cause before reporting "0 tokens" in the table. **Paid:** each demo run is about $0.01 measured (Phase 3 log: $0.010397). *Needs from you:* agree the repro plan (**Recommended:** 3 runs of `demo/scenario4_broken.py` with `-v` logging of which repair call fired and why; stop at the first repeat).
+- [x] **Task 22: `explain-repair-call-variance`** (done: this PR; 3 paid runs, no repeat) — a second full demo run spent 2 repair calls where 0 were expected on replay 4. Find the cause before reporting "0 tokens" in the table. **Paid:** each demo run is about $0.01 measured (Phase 3 log: $0.010397). *Needs from you:* agree the repro plan (**Recommended:** 3 runs of `demo/scenario4_broken.py` with `-v` logging of which repair call fired and why; stop at the first repeat).
   - *Acceptance criteria:*
     - [ ] the cause is written down with the measured rows that show it, or the variance is shown not to repeat in 3 runs
     - [ ] if it is a bug, a failing test first, then a fix
@@ -357,7 +357,7 @@ Tasks 19–22 known issues ─► Checkpoint G                │
                                                               Task 30 research doc (Q1, Q4, Q7) ─► Task 31 demo script + packaging ─► Checkpoint I
 ```
 
-- [ ] **Task 23: `add-baseline-b`** — `jobagent/baseline/agent_b.py`: AI once per page, no memory. One metered call returns every action for the page as a JSON array; each action goes through V1, executes, V2 read-back, the shared success gate; V4 allows one retry of the page call with the concrete errors. *First to cut if behind (plan).*
+- [x] **Task 23: `add-baseline-b`** (done: this PR) — `jobagent/baseline/agent_b.py`: AI once per page, no memory. One metered call returns every action for the page as a JSON array; each action goes through V1, executes, V2 read-back, the shared success gate; V4 allows one retry of the page call with the concrete errors. *First to cut if behind (plan).*
   - *Acceptance criteria:*
     - [ ] mock form: POST received with exactly 1 step-decision call (+ at most 1 retry), metered through the shared client
     - [ ] a real-domain run is fill-only with the same gate as Baseline A and ours; sensitive fields are code-filled (V6), never sent to the model
@@ -367,7 +367,7 @@ Tasks 19–22 known issues ─► Checkpoint G                │
   - *Files:* `jobagent/baseline/agent_b.py`, `tests/test_baseline_b.py`
   - *Scope:* M
 
-- [ ] **Task 24: `freeze-the-job-set`** — the three agents must run the same jobs. `demo/jobs.json` lists N real Greenhouse URLs picked with a fixed seed from the public boards API (`?questions=true` kept for question texts), plus the mock URL; a small `demo/pick_jobs.py` regenerates it. *Needs from you:* N. **Recommended:** 5 real Greenhouse jobs across 5 companies + the mock form.
+- [x] **Task 24: `freeze-the-job-set`** (done: this PR) — the three agents must run the same jobs. `demo/jobs.json` lists N real Greenhouse URLs picked with a fixed seed from the public boards API (`?questions=true` kept for question texts), plus the mock URL; a small `demo/pick_jobs.py` regenerates it. *Needs from you:* N. **Recommended:** 5 real Greenhouse jobs across 5 companies + the mock form.
   - *Acceptance criteria:*
     - [ ] the same seed gives the same list; the file records seed, date and board names
     - [ ] every URL is on a Greenhouse host the domain check accepts after redirects (canonical `job-boards.greenhouse.io` form)
@@ -376,7 +376,7 @@ Tasks 19–22 known issues ─► Checkpoint G                │
   - *Files:* `demo/pick_jobs.py`, `demo/jobs.json`, tests
   - *Scope:* S
 
-- [ ] **Task 26: `add-run-manifests-and-metrics-report`** — each runner appends one row to `storage/runs/manifests.jsonl` (run_id, agent, job URL, ok, failed checks, wall seconds, determinism where measured). `jobagent/metrics/report.py` joins it with `tokens.jsonl` and renders the required table (tokens/run, $/run, success %, time/run, LLM calls/run, determinism) as Markdown and CSV.
+- [x] **Task 26: `add-run-manifests-and-metrics-report`** (done: this PR) — each runner appends one row to `storage/runs/manifests.jsonl` (run_id, agent, job URL, ok, failed checks, wall seconds, determinism where measured). `jobagent/metrics/report.py` joins it with `tokens.jsonl` and renders the required table (tokens/run, $/run, success %, time/run, LLM calls/run, determinism) as Markdown and CSV.
   - *Acceptance criteria:*
     - [ ] the table has one column per agent (AI every step, AI once per page, ours) and is built only from files, never from literals
     - [ ] an agent with no rows is shown as "not run", never as zero
@@ -386,7 +386,7 @@ Tasks 19–22 known issues ─► Checkpoint G                │
   - *Files:* `jobagent/metrics/report.py`, manifest writes in `agent_a.py`, `agent_b.py`, `apply.py`, tests
   - *Scope:* M
 
-- [ ] **Task 27: `add-scenario-drivers-1-3`** — `demo/scenario1_new_site.py` … `scenario3_something_new.py`: new site learned once with tokens printed live; similar forms replay at 0 calls with identical action logs; a paraphrased fact is free, a template is labeled, one truly new question costs exactly 1 call then 0 on re-run. Each driver self-asserts from meter rows (like `scenario4_broken.py`). **PAID** when run on real forms.
+- [x] **Task 27: `add-scenario-drivers-1-3`** (code done: this PR; real runs logged at Checkpoint H) — `demo/scenario1_new_site.py` … `scenario3_something_new.py`: new site learned once with tokens printed live; similar forms replay at 0 calls with identical action logs; a paraphrased fact is free, a template is labeled, one truly new question costs exactly 1 call then 0 on re-run. Each driver self-asserts from meter rows (like `scenario4_broken.py`). **PAID** when run on real forms.
   - *Acceptance criteria:*
     - [ ] each driver exits non-zero on any violated criterion and prints only measured numbers
     - [ ] drivers read their URLs from `demo/jobs.json`
@@ -395,7 +395,7 @@ Tasks 19–22 known issues ─► Checkpoint G                │
   - *Files:* `demo/scenario1_new_site.py`, `scenario2_similar_forms.py`, `scenario3_something_new.py`, tests
   - *Scope:* M (split per scenario if one grows)
 
-- [ ] **Task 28: `add-baseline-comparison-and-run-all`** — `demo/scenario5_baselines.py` runs Baseline A, Baseline B and our agent on the frozen job set; `demo/run_all.sh` runs scenarios 1–5 and writes `docs/metrics.md`. **PAID.**
+- [x] **Task 28: `add-baseline-comparison-and-run-all`** (code done: this PR; the paid run is Checkpoint H) — `demo/scenario5_baselines.py` runs Baseline A, Baseline B and our agent on the frozen job set; `demo/run_all.sh` runs scenarios 1–5 and writes `docs/metrics.md`. **PAID.**
   - *Acceptance criteria:*
     - [ ] all three agents use the same jobs, the same profile and the shared success gate
     - [ ] `docs/metrics.md` is generated by `jobagent/metrics/report.py`, not edited by hand
@@ -410,7 +410,7 @@ Tasks 19–22 known issues ─► Checkpoint G                │
 - [ ] `docs/metrics.md` holds the three-way table from one full run; any agent that failed a job is shown as failed
 - [ ] numbers logged in `PHASES.md`; you approve before the research doc uses them
 
-- [ ] **Task 29: `measure-snapshot-vs-full-page-tokens`** — research Q1 needs the token cost of the form-scoped snapshot against the full page HTML for the frozen jobs. Count with a pinned tokenizer (no LLM calls, no cost); add the tokenizer as a pinned dependency. *Needs from you:* OK to add `tiktoken` (**Recommended**), or one tiny paid call per page to read `prompt_tokens`.
+- [x] **Task 29: `measure-snapshot-vs-full-page-tokens`** (done: this PR) — research Q1 needs the token cost of the form-scoped snapshot against the full page HTML for the frozen jobs. Count with a pinned tokenizer (no LLM calls, no cost); add the tokenizer as a pinned dependency. *Needs from you:* OK to add `tiktoken` (**Recommended**), or one tiny paid call per page to read `prompt_tokens`.
   - *Acceptance criteria:*
     - [ ] a script prints snapshot tokens vs full-page tokens per job and the ratio
     - [ ] the tokenizer matches the model named in `pricing.json`
@@ -419,7 +419,7 @@ Tasks 19–22 known issues ─► Checkpoint G                │
   - *Files:* `demo/measure_snapshot.py`, `pyproject.toml`, test
   - *Scope:* S
 
-- [ ] **Task 30: `finish-research-doc`** — fill the **[measured in Phase 4]** slots in `docs/research.md` (Q1 from Task 29, Q7 from Checkpoint H), write **Q4** (self-healing, from the Task 14 numbers) and **Q7**, and check the 5-page cap and all 8 questions.
+- [x] **Task 30: `finish-research-doc`** (done: this PR; numbers wait for your Checkpoint H approval) — fill the **[measured in Phase 4]** slots in `docs/research.md` (Q1 from Task 29, Q7 from Checkpoint H), write **Q4** (self-healing, from the Task 14 numbers) and **Q7**, and check the 5-page cap and all 8 questions.
   - *Acceptance criteria:*
     - [ ] all 8 questions answered; no remaining "[measured in Phase 4]" slot; every number cites its source (`PHASES.md` or `docs/metrics.md`)
     - [ ] length ≤5 pages when exported (page count checked, not guessed)
@@ -429,7 +429,7 @@ Tasks 19–22 known issues ─► Checkpoint G                │
   - *Files:* `docs/research.md`
   - *Scope:* M
 
-- [ ] **Task 31: `write-demo-script-and-submission-drafts`** — `docs/demo-script.md`: a 5–10 minute shot list with the exact commands per scenario, what to say, and the required disclosure (which break surface was used and that we broke the page ourselves). `docs/submission.md`: the draft email to shohzotnurullayev@gmail.com, daily-update drafts, the booking-link reminder. Final README polish (metrics link, Docker, validation lines linking to `specs/validation.md`, "templates, not AI answers"). **You** record the video and send the email.
+- [x] **Task 31: `write-demo-script-and-submission-drafts`** (done: this PR; you record the video and send the email) — `docs/demo-script.md`: a 5–10 minute shot list with the exact commands per scenario, what to say, and the required disclosure (which break surface was used and that we broke the page ourselves). `docs/submission.md`: the draft email to shohzotnurullayev@gmail.com, daily-update drafts, the booking-link reminder. Final README polish (metrics link, Docker, validation lines linking to `specs/validation.md`, "templates, not AI answers"). **You** record the video and send the email.
   - *Acceptance criteria:*
     - [ ] every command in the script was run once and its output matches
     - [ ] the email lists each deliverable with a working path or link

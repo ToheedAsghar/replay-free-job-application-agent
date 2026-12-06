@@ -36,6 +36,7 @@ Last updated: 2026-12-06 (after Task 21 — re-key keeps both names; earlier: Ta
 | 15 | Company-specific free text learned on another company | tested |
 | 16 | "Current company" question with no profile value | tested |
 | 17 | A repair re-keys a field and breaks the other forms of the family | tested |
+| 18 | A repair reply that misses a step makes later replays pay again | mechanism measured, no repeat in 3 runs |
 
 ## Entries
 
@@ -194,6 +195,11 @@ unfilled sensitive field into its "fix them" hint, and the replay ask pass offer
 sensitive field with no profile value to `ask_matcher`. Any sensitive question with a missing
 profile key was exposed, not only consent.
 
+The made-up fixture profile says `"Yes"`: the saved Robinhood form in `broken_page/` and real Greenhouse EEO
+forms require that box, so a fixture that declined it could not complete any of them (a real run of
+the Task 14 demo found this: the learn gate failed on the unchecked required box). A real user sets
+their own value.
+
 **Still out of scope:** other consent boxes (privacy policy, data retention, marketing) do not
 match the pattern. They are treated as ordinary questions, so the AI can still answer them.
 
@@ -275,3 +281,37 @@ field that another step owns (`::test_alias_never_shadows_another_steps_live_fie
 
 Limit: the alias list grows by one name per re-key and is never pruned. Two different learned
 fields that drift to the same label are still ambiguous, as before.
+
+### 18. A repair reply that misses a step makes later replays pay again — mechanism measured, no repeat in 3 runs
+
+Task 22 asked why a second full demo run spent 2 `repair` calls on replay 4 where 0 were expected.
+Free evidence from `storage/runs/tokens.jsonl` (no new call made):
+
+- **The mechanism.** `python -m jobagent.replay` makes 2 attempts per invocation. If the single repair
+  reply leaves a learned step unplaced, the step stays unplaced in the playbook, and each later attempt
+  asks for repair again: exactly 2 calls per replay until the step is healed. The test
+  `tests/test_healing.py::test_duplicate_label_upload_with_empty_repair_fails_run_and_keeps_store`
+  pins the per-attempt call and that nothing is patched.
+- **Rows that show it.** The demo iterations on 2026-12-05 (rows 226-229): replay 4 and replay 5 each
+  paid 2 `repair` rows, both with a 5-token completion (an empty array) and an unchanged 1,474-token
+  prompt. Those runs predate `4c00b2e` (2026-12-06 00:19, "give repair the failed selectors"), which
+  is the gap PR #26 closed.
+- **The approved run.** After that fix (row 252): one `repair` row, 2,596 prompt + 205 completion
+  tokens, mapping every drifted step, and 0 rows on replays 4 and 5.
+- **What is NOT known.** The post-fix "second full demo run" is not in the log (rows 253-268 are
+  learn-only runs of 808-864 prompt tokens), so the 2-call repeat on replay 4 cannot be tied to rows.
+  `LLMClient` sets no temperature, so the repair reply is sampled and its completeness can vary
+  between runs. That is a hypothesis, not a measured cause.
+
+**Paid repro (2026-12-06, user-approved plan, own run logs):** 3 full runs of `demo/scenario4_broken.py` on the
+current code (with Tasks 19-21). Every run: 1 `repair` row on the hard break (2,342 tokens, $0.006837 each time),
+0 rows on the soft break and on replays 4 and 5, IDENTICAL action logs. Totals $0.008370, $0.008633 and $0.008370
+(sum $0.028399 with the learn legs). The stop rule (first repeat) never fired.
+
+**Conclusion:** the 2-call repeat did not reproduce in 3 runs. The measured mechanism (an incomplete repair
+reply leaves a step unhealed, and each of the 2 attempts asks again) explains the rows 226-229 from before
+`4c00b2e`, and the repair prompt now carries the failed selectors, which is what let every run map all
+drifted steps in one call. Three clean runs lower the odds of a repeat; they do not rule one out, because the
+repair reply is sampled. If a repeat shows up, the candidate fix is `temperature=0` on the repair call, with a
+test written first. The "0 tokens on replay" figure now rests on 4 clean logged runs (the approved one plus
+these 3).

@@ -1,0 +1,8 @@
+metric,AI every step,AI once per page,Ours (learn once)
+jobs,6,6,6
+tokens / run,32434,2660,33191
+$ / run,0.005096,0.000490,0.005215
+success %,50.0,66.7,50.0
+time / run (s),34.4,15.3,37.8
+LLM calls / run,25.3,1.8,25.8
+determinism,not measured,not measured,not measured

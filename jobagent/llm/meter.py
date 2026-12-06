@@ -7,12 +7,15 @@ so token and cost numbers are comparable. Rows land in storage/runs/tokens.jsonl
 from __future__ import annotations
 
 import json
+import os
 import time
 from pathlib import Path
 
 from jobagent.config import REPO_ROOT, load_pricing
 
-DEFAULT_METER_PATH = REPO_ROOT / "storage" / "runs" / "tokens.jsonl"
+# JOBAGENT_RUNS_DIR moves the run logs (tokens.jsonl, manifests.jsonl) so a comparison run keeps its own clean set
+RUNS_DIR = Path(os.environ.get("JOBAGENT_RUNS_DIR") or REPO_ROOT / "storage" / "runs")
+DEFAULT_METER_PATH = RUNS_DIR / "tokens.jsonl"
 
 
 class Meter:

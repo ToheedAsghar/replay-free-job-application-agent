@@ -1,0 +1,53 @@
+{
+  "seed": 20261206,
+  "date": "2026-12-06",
+  "source": "boards-api.greenhouse.io (public, no key)",
+  "boards": [
+    "affirm",
+    "cloudflare",
+    "figma",
+    "reddit",
+    "robinhood"
+  ],
+  "jobs": [
+    {
+      "board": "affirm",
+      "id": 8017286003,
+      "title": "Senior Software Engineer, Backend (Workload Safety)",
+      "url": "https://job-boards.greenhouse.io/affirm/jobs/8017286003",
+      "questions": 19
+    },
+    {
+      "board": "cloudflare",
+      "id": 8336559,
+      "title": "Senior Product Manager, Agentic Search",
+      "url": "https://job-boards.greenhouse.io/cloudflare/jobs/8336559",
+      "questions": 12
+    },
+    {
+      "board": "figma",
+      "id": 6226427004,
+      "title": "Manager, Recruiting (London, United Kingdom)",
+      "url": "https://job-boards.greenhouse.io/figma/jobs/6226427004",
+      "questions": 14
+    },
+    {
+      "board": "reddit",
+      "id": 7980795,
+      "title": "Senior Software Engineer, Agentic Ads Experience",
+      "url": "https://job-boards.greenhouse.io/reddit/jobs/7980795",
+      "questions": 11
+    },
+    {
+      "board": "robinhood",
+      "id": 8356383,
+      "title": "Director, AI Compliance ",
+      "url": "https://job-boards.greenhouse.io/robinhood/jobs/8356383",
+      "questions": 21
+    }
+  ],
+  "mock": {
+    "url": "http://127.0.0.1:8000/",
+    "start": "uvicorn mock_ats.app:app --host 127.0.0.1 --port 8000"
+  }
+}

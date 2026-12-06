@@ -15,19 +15,20 @@ a successful replay and requires the mock's received signal.
 from __future__ import annotations
 
 import argparse
-import ipaddress
 import logging
 import re
+import time
 from pathlib import Path
 from urllib.parse import urlparse
 from uuid import uuid4
 
 from jobagent.baseline.agent_a import BaselineA, build_field_index, mock_post_received, save_playbook
-from jobagent.browser.session import SUBMIT_LIKE, BrowserSession
+from jobagent.browser.session import SUBMIT_LIKE, BrowserSession, is_local_host
 from jobagent.config import ProfileError, load_profile
 from jobagent.healing import make_repair
 from jobagent.llm.client import LLMClient
 from jobagent.llm.meter import Meter
+from jobagent.metrics.manifest import append_manifest, manifest_path_for
 from jobagent.recorder import PlaybookBuilder, PlaybookStore, ats_family
 from jobagent.replay.executor import ReplayResult
 from jobagent.replay.runner import make_ask, print_result, replay_once
@@ -44,15 +45,6 @@ LEARN_COST_NOTE = (
 _ATS_HOSTS = ("greenhouse.io", "lever.co")
 _NOT_A_ROLE = {"apply", "career", "careers", "job", "jobs", "join us", "work", "working"}
 _SECOND_LEVEL = {"ac", "co", "com", "gov", "net", "org"}
-
-
-def _is_local(host: str) -> bool:
-    if host == "localhost":
-        return True
-    try:
-        return ipaddress.ip_address(host).is_loopback
-    except ValueError:
-        return False
 
 
 def _is_ats_host(url: str, *domains: str) -> bool:
@@ -100,6 +92,7 @@ def _learn(url: str, *, domain: str, profile: dict, store: PlaybookStore, meter:
     print(LEARN_COST_NOTE)
     run_id = uuid4().hex[:12]
     builder = PlaybookBuilder(ats_family(url))
+    started = time.perf_counter()
     with BrowserSession(expected_domain=domain, allow_submit=False) as session:
         agent = BaselineA(
             client=LLMClient(meter=meter, run_id=run_id),
@@ -109,6 +102,16 @@ def _learn(url: str, *, domain: str, profile: dict, store: PlaybookStore, meter:
             builder=builder,
         )
         gate = agent.run(url)
+    append_manifest(
+        agent="ours",
+        leg="learn",
+        job=url,
+        run_id=run_id,
+        ok=gate.ok,
+        failed_checks=gate.failed_checks,
+        wall_seconds=time.perf_counter() - started,
+        path=manifest_path_for(meter.path),
+    )
     print(f"learn gate: ok={gate.ok} failed_checks={list(gate.failed_checks)}")
     if not gate.ok:
         print("playbook not saved (learn gate failed) — a working playbook is never overwritten")
@@ -135,6 +138,19 @@ def _submit(session: BrowserSession, result: ReplayResult, *, mock: bool) -> Gat
     )
 
 
+def _manifest_replay(url: str, run_id: str, *, ok: bool, failed: list[str], started: float, meter: Meter) -> None:
+    append_manifest(
+        agent="ours",
+        leg="replay",
+        job=url,
+        run_id=run_id,
+        ok=ok,
+        failed_checks=failed,
+        wall_seconds=time.perf_counter() - started,
+        path=manifest_path_for(meter.path),
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="jobagent.apply", description="Fill one job application")
     parser.add_argument("url", help="job application URL")
@@ -146,7 +162,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--store-root", default=None, help="playbook/answer store root (default: storage/)")
     args = parser.parse_args(argv)
     domain = urlparse(args.url).hostname or ""
-    if args.mock and not _is_local(domain):
+    if args.mock and not is_local_host(domain):
         parser.error("--mock clicks Submit, so it is allowed on localhost only")
     try:
         profile = load_profile(args.profile)
@@ -156,6 +172,8 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     store = PlaybookStore(root=Path(args.store_root) if args.store_root else None)
     meter = Meter()
+    run_id = None  # set once the replay leg starts
+    replay_started = time.perf_counter()
     try:
         with BrowserSession(expected_domain=domain) as session:
             session.goto(args.url)
@@ -171,6 +189,7 @@ def main(argv: list[str] | None = None) -> int:
                 return 1
 
         run_id = uuid4().hex[:12]
+        replay_started = time.perf_counter()
         with BrowserSession(expected_domain=domain, allow_submit=args.mock) as session:
             result = replay_once(
                 session,
@@ -189,8 +208,20 @@ def main(argv: list[str] | None = None) -> int:
             gate = _submit(session, result, mock=args.mock) if result.ok else None
     except RunLimitExceeded as exc:
         print(f"run stopped (V8): {exc}")
+        if run_id is not None:  # a stopped replay is still a run: it counts as a failure in the metrics
+            _manifest_replay(
+                args.url, run_id, ok=False, failed=[f"run_limit:{exc.check}"], started=replay_started, meter=meter
+            )
         return 1
 
+    _manifest_replay(
+        args.url,
+        run_id,
+        ok=gate is not None and gate.ok,
+        failed=list(gate.failed_checks) if gate is not None else ["required_fields_correct"],
+        started=replay_started,
+        meter=meter,
+    )
     totals = meter.totals(run_id)
     tokens = totals["prompt_tokens"] + totals["completion_tokens"]
     print(f"replay LLM calls: {totals['calls']}, tokens: {tokens}, cost ${totals['cost_usd']:.6f}")

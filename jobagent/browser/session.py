@@ -7,6 +7,7 @@ after every navigation. `break_hook` is the Phase-3 break-injection point.
 
 from __future__ import annotations
 
+import ipaddress
 import re
 from collections.abc import Callable
 from pathlib import Path
@@ -57,6 +58,16 @@ _CLICK_META_JS = """el => {
     texts: candidates.map(s => (s || '').trim()).filter(Boolean),
   };
 }"""
+
+
+def is_local_host(host: str) -> bool:
+    """localhost or a loopback address: the only hosts where a run may click Submit (--mock)."""
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
 
 
 class BrowserSession:

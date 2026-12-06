@@ -26,7 +26,8 @@
           "selector": "//*[@id=\"full_name\"]",
           "successes": 0
         }
-      ]
+      ],
+      "aliases": []
     },
     {
       "field": "Email",
@@ -53,7 +54,8 @@
           "selector": "//*[@id=\"email\"]",
           "successes": 0
         }
-      ]
+      ],
+      "aliases": []
     },
     {
       "field": "Phone",
@@ -80,7 +82,8 @@
           "selector": "//*[@id=\"phone\"]",
           "successes": 0
         }
-      ]
+      ],
+      "aliases": []
     },
     {
       "field": "City",
@@ -107,7 +110,8 @@
           "selector": "//*[@id=\"city\"]",
           "successes": 0
         }
-      ]
+      ],
+      "aliases": []
     },
     {
       "field": "Resume",
@@ -134,7 +138,8 @@
           "selector": "//*[@id=\"resume\"]",
           "successes": 0
         }
-      ]
+      ],
+      "aliases": []
     },
     {
       "field": "Are you authorized to work in the United States?",
@@ -151,8 +156,9 @@
           "selector": "//label[normalize-space()=\"Are you authorized to work in the United States?\"]/descendant::*[self::input or self::select or self::textarea] | //*[@aria-label=\"Are you authorized to work in the United States?\"]",
           "successes": 0
         }
-      ]
+      ],
+      "aliases": []
     }
   ],
-  "profile_id": "af45ea890d9fc21a313da9c8f948840463a64c83dcbb71d37d25bca9faf32bfc"
+  "profile_id": "d6dc05cda6a2fb7ceed057315726099b8cf710fd972c38d7f2275834416d90bb"
 }

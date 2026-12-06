@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import re
 import subprocess
 import sys
@@ -32,7 +33,7 @@ from typing import Any
 
 REPO = Path(__file__).resolve().parent.parent
 BROKEN = REPO / "broken_page"
-METER_PATH = REPO / "storage" / "runs" / "tokens.jsonl"
+METER_PATH = Path(os.environ.get("JOBAGENT_RUNS_DIR") or REPO / "storage" / "runs") / "tokens.jsonl"
 PY = sys.executable
 ROLE_ARGS = ["--role", "Engineer", "--company", "Acme"]
 # the demo runs on the test fixture, never on the user's ~/.jobagent folder

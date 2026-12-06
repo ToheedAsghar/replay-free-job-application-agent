@@ -17,6 +17,7 @@ import argparse
 import json
 import logging
 import re
+import time
 from collections.abc import Collection
 from pathlib import Path
 from typing import Any
@@ -31,7 +32,7 @@ from jobagent.browser.dom import kind_for as _kind_for_impl
 from jobagent.browser.dom import radio_label as _radio_label
 from jobagent.browser.dom import read_field
 from jobagent.browser.dom import resolve_radio_value as _resolve_radio_value
-from jobagent.browser.session import SUBMIT_LIKE, BrowserSession, SubmitBlockedError
+from jobagent.browser.session import SUBMIT_LIKE, BrowserSession, SubmitBlockedError, is_local_host
 from jobagent.config import (
     ProfileError,
     hide_local_paths,
@@ -42,6 +43,7 @@ from jobagent.config import (
 )
 from jobagent.llm.client import LLMClient
 from jobagent.llm.meter import Meter
+from jobagent.metrics.manifest import append_manifest, manifest_path_for
 from jobagent.recorder import PlaybookBuilder, PlaybookStore, ats_family, ranked_strategies
 from jobagent.validation import ValidationError
 from jobagent.validation.ai_output import validate_ai_output
@@ -308,6 +310,8 @@ def save_playbook(builder: PlaybookBuilder, store: PlaybookStore, *, replace: bo
 
 class BaselineA:
     """AI-every-step baseline: fill the form, then report through the shared success gate."""
+
+    label = "Baseline A"  # printed with the run totals; Baseline B overrides it
 
     def __init__(
         self,
@@ -625,7 +629,7 @@ class BaselineA:
         totals = self.client.meter.totals(self.run_id)
         tokens = totals["prompt_tokens"] + totals["completion_tokens"]
         print(
-            f"Baseline A run {self.run_id}: {totals['calls']} LLM calls, "
+            f"{self.label} run {self.run_id}: {totals['calls']} LLM calls, "
             f"{tokens} tokens ({totals['prompt_tokens']} prompt + {totals['completion_tokens']} completion), "
             f"cost ${totals['cost_usd']:.6f}"
         )
@@ -785,6 +789,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--store-root", default=None, help="playbook/answer store root (default: storage/)")
     parser.add_argument("--profile", default=None, help="profile JSON (default: ~/.jobagent/profile.json)")
     args = parser.parse_args(argv)
+    if args.mock and not is_local_host(urlparse(args.url).hostname or ""):
+        parser.error("--mock clicks Submit, so it is allowed on localhost only")
     try:
         profile = load_profile(args.profile)
     except ProfileError as exc:
@@ -795,11 +801,22 @@ def main(argv: list[str] | None = None) -> int:
     client = LLMClient(meter=Meter(), run_id=run_id)
     domain = urlparse(args.url).hostname or ""
     builder = PlaybookBuilder(ats_family(args.url)) if args.record else None
+    started = time.perf_counter()
     with BrowserSession(expected_domain=domain, allow_submit=args.mock) as session:
         agent = BaselineA(
             client=client, session=session, profile=profile, model=args.model, run_id=run_id, builder=builder
         )
         gate = agent.run(args.url)
+    append_manifest(  # a --record run IS our agent's learn leg; without it this is the Baseline A comparison run
+        agent="ours" if args.record else "baseline_a",
+        leg="learn" if args.record else "single",
+        job=args.url,
+        run_id=run_id,
+        ok=gate.ok,
+        failed_checks=gate.failed_checks,
+        wall_seconds=time.perf_counter() - started,
+        path=manifest_path_for(client.meter.path),
+    )
     print(f"success gate: ok={gate.ok} failed_checks={list(gate.failed_checks)}")
     if builder is not None:
         if not gate.ok:

@@ -1057,3 +1057,35 @@ def test_replay_missing_current_employer_fails_honestly_with_no_ai_call(sessions
     assert any("Current Company" in entry for entry in result.unfilled)
     assert session.page.input_value("#emp") == ""
     assert asked == [] and saved == {}
+
+
+def test_replay_runner_writes_a_manifest_row_with_the_measured_determinism(
+    tmp_path: Path, form_url: str, monkeypatch
+) -> None:
+    import json as _json
+
+    from jobagent.llm.meter import Meter
+    from jobagent.replay import __main__ as replay_cli
+
+    resume = tmp_path / "resume.pdf"
+    resume.write_bytes(b"%PDF-1.4")
+    family, playbook = _recorded_playbook(form_url, resume)
+    store_root = tmp_path / "store"
+    PlaybookStore(root=store_root).save(playbook)
+    PlaybookStore(root=store_root).save_answer(
+        question="What is your favorite color?",
+        raw='{"action": "fill_text", "field": "What is your favorite color?", "value": "Blue"}',
+        fields=["What is your favorite color?"],
+        profile_id=TEST_PROFILE_ID,
+    )
+    runs = tmp_path / "runs"
+    monkeypatch.setattr(replay_cli, "Meter", lambda: Meter(path=runs / "tokens.jsonl", pricing={}))
+
+    code = replay_cli.main(
+        [form_url, "--store-root", str(store_root), "--no-ask", "--role", "Engineer", "--company", "Acme"]
+        + ["--profile", str(_profile_beside(tmp_path))]
+    )
+    assert code == 0
+    row = _json.loads((runs / "manifests.jsonl").read_text().strip())
+    assert (row["agent"], row["leg"], row["ok"], row["determinism"]) == ("ours", "replay", True, "IDENTICAL")
+    assert row["job"] == form_url and row["wall_seconds"] > 0
