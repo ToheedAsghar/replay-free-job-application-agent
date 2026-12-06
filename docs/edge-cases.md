@@ -315,3 +315,21 @@ drifted steps in one call. Three clean runs lower the odds of a repeat; they do 
 repair reply is sampled. If a repeat shows up, the candidate fix is `temperature=0` on the repair call, with a
 test written first. The "0 tokens on replay" figure now rests on 4 clean logged runs (the approved one plus
 these 3).
+
+### 19. A client-rendered form resets itself after load, wiping replay's instant fills — tested
+Greenhouse's form is a client app. About 2.7–3.1 s after the load event it finishes starting up (translation
+files, presigned upload fields, `users/self`, captcha), re-renders, and clears whatever was typed before then,
+including the file input. Learn never sees this because it makes a model call (about 1 s or more) before its
+first fill; replay fills at once and lost the Attach upload (run 1) or First/Last Name (run 2) on the real
+Affirm form, with every action reporting success. Free diagnostics showed values clear even with no upload, and
+hold once the page's network has been quiet.
+
+**Fix:** replay calls `BrowserSession.settle()` right after `goto`: wait until the network is quiet for 500 ms,
+capped at 5 s (a page that polls forever just hits the cap). Then the final read-back holds 500 ms, re-reads
+every field, and re-fills a wiped field once (uploads first); the run is `ok` only if the page really keeps the
+values. `goto` itself does not wait, so learn and apply's double navigation pay nothing.
+
+**Limits:** Playwright's network-idle state is per navigation, so it cannot see a page that went quiet and
+*then* reset; the 500 ms hold is a heuristic window, and a later reset is not caught. A field a page keeps
+clearing fails honestly. **Checked on the real Affirm form (free, 0 model calls):** 2 replays, all 6 fields
+held both times, determinism IDENTICAL. Tests: `tests/test_replay_settle.py`, `tests/test_browser_session.py`.

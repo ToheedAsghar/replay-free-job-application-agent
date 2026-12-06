@@ -536,8 +536,10 @@ def test_replay_ambiguous_strategy_falls_through_to_unique_one(sessions, form_ur
     assert session.page.input_value("#full_name") == "Jordan Example"
 
 
-def test_replay_final_read_back_catches_auto_fill_overwrite(sessions, tmp_path: Path) -> None:
-    """A page-side clobber after a fill (auto-fill after upload) fails the final V2 pass."""
+def test_replay_final_read_back_refills_a_field_the_upload_wiped(sessions, tmp_path: Path, caplog) -> None:
+    """A page-side clobber after a fill (auto-fill after upload) is caught by the final V2 pass, re-filled once
+    (uploads first), and the page is re-read: the run is ok only because the value really holds. A page that
+    keeps wiping still fails — see tests/test_replay_settle.py."""
     page = """<!doctype html><html><body><form>
       <label for="full_name">Full name</label>
       <input id="full_name" name="full_name" type="text" aria-required="true">
@@ -579,9 +581,12 @@ def test_replay_final_read_back_catches_auto_fill_overwrite(sessions, tmp_path: 
         store = PlaybookStore(root=tmp_path / "store")
         store.save(builder.build())
 
-        result = _executor(sessions(expected_domain="127.0.0.1"), store).run(url)
-        assert not result.ok
-        assert any("Full name" in entry and "final read-back" in entry for entry in result.failed)
+        session = sessions(expected_domain="127.0.0.1")
+        with caplog.at_level("WARNING", logger="jobagent.replay.executor"):
+            result = _executor(session, store).run(url)
+        assert result.ok, result.failed
+        assert "re-filled 'Full name'" in caplog.text
+        assert session.page.input_value("#full_name") == "Jordan Example"
     finally:
         server.shutdown()
 

@@ -81,6 +81,12 @@ _COLLECT_LABELS_JS = """() => {
 }"""
 
 
+# The final read-back waits this long first, so a page that went quiet and THEN reset (which the
+# network settle cannot see) has had time to show it. A heuristic window: a reset later than this
+# is not caught. On the real Affirm form the reset came before the page went quiet.
+HOLD_MS = 500
+
+
 @dataclass(frozen=True)
 class ReplayAction:
     """One intent/value entry of the action log — the determinism comparison unit."""
@@ -193,6 +199,22 @@ class ReplayExecutor:
                 return  # genuine failure — _verify_only reads read_field next and fails V2 honestly
             page.wait_for_timeout(100)
             waited += 100
+
+    def _unheld(
+        self, actions: list[ReplayAction], index: dict[str, dict[str, Any]]
+    ) -> list[tuple[ReplayAction, Exception]]:
+        """Hold HOLD_MS, then re-read every filled field: the ones the page did not keep, with the error."""
+        self.session.page.wait_for_timeout(HOLD_MS)
+        unheld = []
+        for action in actions:
+            entry = index.get(action.field)
+            if entry is None:
+                continue
+            try:
+                self._verify_only(action.field, action.action, action.value, entry)
+            except Exception as exc:  # noqa: BLE001
+                unheld.append((action, exc))
+        return unheld
 
     def _value_for(self, step: Step) -> str:
         """The value to replay: recorded, except uploads, which are always the current resume."""
@@ -706,6 +728,7 @@ class ReplayExecutor:
         playbook's key is passed explicitly (docs/plan.md, Demo scenarios, item 4).
         """
         self.session.goto(url)
+        self.session.settle()  # replay fills at once: let a client-rendered form finish starting up first
         snapshot = self.session.snapshot()
         family = family or ats_family(url, snapshot)
         playbook = self.store.load(family)
@@ -893,17 +916,25 @@ class ReplayExecutor:
                 if step.action == "upload_file":
                     failed.append(f"{step.field}: learned upload matched none of the page's empty file fields")
 
-        # final V2 re-read of every filled field — catches page-side overwrites
-        # (e.g. auto-fill clobbering earlier fields after an upload)
-        for action in actions:
-            entry = index.get(action.field)
-            if entry is None:
-                continue
-            try:
-                self._verify_only(action.field, action.action, action.value, entry)
-            except Exception as exc:  # noqa: BLE001
-                logger.warning("final read-back failed for %r: %s", action.field, exc)
-                failed.append(f"{action.field}: final read-back failed — {exc}")
+        # final V2 re-read of every filled field, after a short hold — catches page-side overwrites
+        # (auto-fill after an upload; a client app that re-renders after it went quiet). A field the page
+        # cleared is re-filled ONCE from the same value (no model call, uploads first), then held and re-read;
+        # what is still wrong fails honestly. A bounded page-settle step, never a retry of an AI answer (V4).
+        wiped = self._unheld(actions, index)
+        if wiped:
+            for action, _exc in sorted(wiped, key=lambda pair: pair[0].action != "upload_file"):
+                entry = index[action.field]
+                try:
+                    self._execute_and_verify(action.field, action.action, action.value, entry, entry["selector"])
+                    logger.warning("re-filled %r after the page cleared it", action.field)
+                except RunLimitExceeded:
+                    raise
+                except Exception as exc:  # noqa: BLE001 — reported by the re-read below
+                    logger.warning("re-fill of %r failed: %s", action.field, exc)
+            wiped = self._unheld(actions, index)
+        for action, exc in wiped:
+            logger.warning("final read-back failed for %r: %s", action.field, exc)
+            failed.append(f"{action.field}: final read-back failed — {exc}")
 
         unfilled = tuple(key for key in keys if key in index and index[key].get("required") and key not in filled)
         # Reported in playbook order, not repair-append order: a run that heals (repaired
