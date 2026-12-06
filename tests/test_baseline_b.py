@@ -129,3 +129,67 @@ def test_main_appends_a_baseline_b_manifest_row(tmp_path: Path, mock_url: str, m
     assert code == 0
     row = json.loads((tmp_path / "manifests.jsonl").read_text().strip())
     assert (row["agent"], row["run_id"], row["ok"], row["job"]) == ("baseline_b", "b-main", True, mock_url)
+
+
+def test_mock_run_with_a_failed_field_does_not_click_submit_and_does_not_crash(tmp_path: Path, mock_url: str) -> None:
+    """Found by a real-model run: B clicked Submit with a field unfilled; the form blocked it and the run crashed."""
+    actions = [json.loads(a) for a in _happy_script()]
+    bad = [dict(a) for a in actions]
+    bad[3] = {"action": "fill_text", "field": "Town", "value": "Springfield"}  # not on the page, twice
+    retry = bad[3:4] + [{"action": "click", "field": "Submit application"}]  # the corrected reply clicks again
+    client, sdk = _script_client(tmp_path, "b-noclick", [_page_reply(bad), _page_reply(retry)])
+    with BrowserSession(expected_domain="127.0.0.1", allow_submit=True) as session:
+        gate = _agent(client, session, "b-noclick").run(mock_url)  # must return, not raise
+    assert not gate.ok
+    assert len(mock_app.state.submissions) == 0  # an unverified form is never submitted
+    assert sdk.chat.completions.create.call_count == 2
+
+
+def test_a_submit_that_does_not_navigate_is_a_failed_gate_not_a_crash(
+    tmp_path: Path, mock_url: str, monkeypatch
+) -> None:
+    from playwright.sync_api import TimeoutError as PlaywrightTimeout
+
+    client, _ = _script_client(tmp_path, "b-timeout", [_page_reply()])
+    with BrowserSession(expected_domain="127.0.0.1", allow_submit=True) as session:
+        agent = _agent(client, session, "b-timeout")
+
+        def no_navigation(*_args, **_kwargs):
+            raise PlaywrightTimeout("Page.expect_navigation: Timeout 10000ms exceeded.")
+
+        monkeypatch.setattr(session.page, "expect_navigation", no_navigation, raising=False)
+        gate = agent.run(mock_url)
+    assert not gate.ok  # the POST was never received
+
+
+def test_a_fenced_json_array_is_accepted_like_the_repair_path_does(tmp_path: Path, mock_url: str) -> None:
+    """Observed model behaviour: the retry reply came back as ```json ... ``` and failed to parse."""
+    fenced = "```json\n" + _page_reply() + "\n```"
+    client, sdk = _script_client(tmp_path, "b-fenced", [fenced])
+    with BrowserSession(expected_domain="127.0.0.1", allow_submit=True) as session:
+        gate = _agent(client, session, "b-fenced").run(mock_url)
+    assert gate.ok, gate.failed_checks
+    assert sdk.chat.completions.create.call_count == 1
+
+
+def test_prose_around_the_array_is_still_rejected(tmp_path: Path, mock_url: str) -> None:
+    client, sdk = _script_client(
+        tmp_path, "b-prose2", ["Here you go: " + _page_reply(), "Here you go: " + _page_reply()]
+    )
+    with BrowserSession(expected_domain="127.0.0.1", allow_submit=False) as session:
+        gate = _agent(client, session, "b-prose2").run(mock_url)
+    assert not gate.ok and sdk.chat.completions.create.call_count == 2
+
+
+def test_the_click_from_the_first_reply_survives_a_corrected_only_retry(tmp_path: Path, mock_url: str) -> None:
+    """Found by the real model: the retry reply holds only the corrected action, so the Submit click was lost."""
+    actions = [json.loads(a) for a in _happy_script()]
+    bad = [dict(a) for a in actions]
+    bad[3] = {"action": "fill_text", "field": "Town", "value": "Springfield"}  # the model misnamed City
+    corrected = [{"action": "fill_text", "field": "City", "value": "Springfield"}]  # no click in it
+    client, sdk = _script_client(tmp_path, "b-keepclick", [_page_reply(bad), _page_reply(corrected)])
+    with BrowserSession(expected_domain="127.0.0.1", allow_submit=True) as session:
+        gate = _agent(client, session, "b-keepclick").run(mock_url)
+    assert gate.ok, gate.failed_checks
+    assert len(mock_app.state.submissions) == 1
+    assert sdk.chat.completions.create.call_count == 2

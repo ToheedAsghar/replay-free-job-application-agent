@@ -13,10 +13,13 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import re
 import time
 from typing import Any
 from urllib.parse import urlparse
 from uuid import uuid4
+
+from playwright.sync_api import TimeoutError as PlaywrightTimeout
 
 from jobagent.baseline.agent_a import (
     BaselineA,
@@ -54,10 +57,11 @@ class BaselineB(BaselineA):
         visible_filled = {k: v for k, v in filled.items() if _sensitive_key(k) is None}  # V6
         system = (
             "You are filling ONE page of a job application form. Answer ONLY from this profile JSON. "
-            "Reply with exactly one JSON array and nothing else, one element per field to act on: "
+            "Reply with exactly one JSON array and nothing else (no code fences, no prose), one element per field to act on: "
             '{"action": "fill_text"|"select_option"|"check"|"uncheck"|"upload_file"|"click", '
             '"field": "<the field\'s label text exactly as shown in the snapshot — not the name/id attribute>", '
             '"value": "<answer>"}. '
+            "For select and radio fields give the option's label text exactly as shown, not its value attribute. "
             "Upload the resume FIRST, then fill the other fields (page auto-fill can overwrite them). "
             "Finish with a click on the submit button. "
             f"Profile: {json.dumps(llm_profile(self.profile))}"
@@ -77,8 +81,11 @@ class BaselineB(BaselineA):
         raw = self.client.complete(
             purpose="step-decision", model=self.model, messages=self._page_messages(snapshot, filled, feedback)
         )
+        text = raw.strip() if isinstance(raw, str) else raw
+        if isinstance(text, str) and text.startswith("```"):  # a fenced array is observed model behaviour
+            text = re.sub(r"\s*```$", "", re.sub(r"^```[a-zA-Z]*\s*", "", text))
         try:
-            parsed = json.loads(raw)
+            parsed = json.loads(text)
         except (json.JSONDecodeError, TypeError) as exc:
             raise ValidationError("V1", f"response is not valid JSON: {exc}") from exc
         if not isinstance(parsed, list):
@@ -130,8 +137,11 @@ class BaselineB(BaselineA):
         is_submit = bool(SUBMIT_LIKE.search(action["field"]))
         try:
             if is_submit and self.session.allow_submit:
-                with self.session.page.expect_navigation(wait_until="load", timeout=10_000):
-                    self.session.click(entry["selector"])
+                try:
+                    with self.session.page.expect_navigation(wait_until="load", timeout=10_000):
+                        self.session.click(entry["selector"])
+                except PlaywrightTimeout:
+                    return True, False, True  # the form refused the submit: no POST, a failed gate, not a crash
                 self.guard.note_action()
                 return True, mock_post_received(self.session.page), True
             self.session.click(entry["selector"])  # real mode: the hard Submit block fires here
@@ -176,10 +186,10 @@ class BaselineB(BaselineA):
                         feedback = str(exc)
                         continue
                     errors = {}
-                    clicks = []
                     for item in items:
                         click, error = self._apply(item, llm_keys, index, filled)
-                        if click is not None:
+                        # a "corrected actions only" retry reply has no click: keep the first reply's
+                        if click is not None and click["field"] not in {c["field"] for c in clicks}:
                             clicks.append(click)
                         elif error:
                             errors[error.split(":", 1)[0]] = error
@@ -193,6 +203,9 @@ class BaselineB(BaselineA):
                 pages_ok = pages_ok and not self._final_problems(index, filled, page_required)
                 stop = False
                 advanced = False
+                if not pages_ok:
+                    clicks = []  # like Baseline A: an unverified page is never submitted or advanced
+                    stop = True
                 for click in clicks:
                     clicked, post, stop = self._click(click, index)
                     submit_clicked = submit_clicked or clicked
