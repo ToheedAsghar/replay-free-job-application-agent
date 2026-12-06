@@ -58,6 +58,7 @@ def source_of(actions: list[str], question: str) -> str | None:
 
 
 def main() -> int:
+    (REPO / "storage").mkdir(parents=True, exist_ok=True)  # gitignored: absent on a fresh clone
     store = Path(tempfile.mkdtemp(prefix="scenario3-", dir=REPO / "storage"))
     (store / "site").mkdir()
     (store / "site" / "index.html").write_text(PAGE, encoding="utf-8")

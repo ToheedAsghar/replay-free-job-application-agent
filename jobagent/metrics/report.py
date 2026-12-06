@@ -53,7 +53,7 @@ def _summarize(groups: dict[str, list[dict[str, Any]]], meter: dict[str, list[di
         return {key: (0 if key == "jobs" else None) for _, key in METRICS}
     tokens, usd, seconds, calls, passed = [], [], [], [], []
     for rows in groups.values():
-        run_ids = {rid for row in rows for rid in (row["run_id"], *row["extra_run_ids"])}
+        run_ids = {rid for row in rows for rid in (row["run_id"],)}
         metered = [m for rid in sorted(run_ids) for m in meter.get(rid, [])]
         tokens.append(sum(m["prompt_tokens"] + m["completion_tokens"] for m in metered))
         usd.append(sum(m["cost_usd"] for m in metered))

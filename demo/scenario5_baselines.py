@@ -21,6 +21,7 @@ from __future__ import annotations
 import argparse
 import os
 import shutil
+from contextlib import nullcontext
 from pathlib import Path
 
 from driver_common import (
@@ -64,7 +65,7 @@ def main(argv: list[str] | None = None) -> int:
 
     store_root = REPO / "storage" / "comparison-store"
     shutil.rmtree(store_root, ignore_errors=True)  # a fresh store per run: ours learns every job once
-    with mock_ats() as mock_url:
+    with mock_ats() if not args.no_mock else nullcontext(None) as mock_url:
         for name, url, is_mock in targets(args.limit, not args.no_mock, mock_url):
             print(f"\n== {name}: {url}")
             extra = ["--mock"] if is_mock else []

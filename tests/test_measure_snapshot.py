@@ -38,7 +38,7 @@ def test_the_tokenizer_is_the_one_for_the_model_in_pricing_json() -> None:
     from jobagent.config import load_pricing
 
     assert measure.DEFAULT_MODEL in load_pricing()  # a model we actually price, so the count matches the meter
-    assert measure.encoder_for(measure.DEFAULT_MODEL).name == "o200k_base"
+    assert _encoding(measure).name == "o200k_base"
 
 
 def test_count_tokens_is_exact_on_a_fixed_string() -> None:

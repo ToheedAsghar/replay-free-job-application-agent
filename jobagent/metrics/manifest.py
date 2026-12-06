@@ -33,7 +33,6 @@ def append_manifest(
     wall_seconds: float,
     leg: str = "single",
     determinism: str | None = None,
-    extra_run_ids: Sequence[str] = (),
     path: Path = DEFAULT_MANIFEST_PATH,
 ) -> dict[str, Any]:
     """Append one row and return it. `leg` is "learn", "replay" or "single"; determinism only where measured."""
@@ -41,7 +40,6 @@ def append_manifest(
         raise ValueError(f"unknown agent {agent!r} — known: {list(AGENTS)}")
     row = {
         "run_id": run_id,
-        "extra_run_ids": list(extra_run_ids),
         "agent": agent,
         "leg": leg,
         "job": job,

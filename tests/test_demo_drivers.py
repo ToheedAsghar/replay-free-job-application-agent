@@ -135,7 +135,7 @@ def test_run_all_is_valid_bash_and_runs_the_five_scenarios_in_order() -> None:
 def test_the_mock_ats_context_serves_and_stops() -> None:
     import urllib.request
 
-    with common.mock_ats(port=8765) as url:
+    with common.mock_ats(port=0) as url:
         assert b"Full name" in urllib.request.urlopen(url, timeout=5).read()
 
 

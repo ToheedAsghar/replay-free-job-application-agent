@@ -426,4 +426,4 @@ This is a home assignment for educational purposes.
 
 ---
 
-**Last updated:** December 6, 2026 | **Phase:** 3c (closing known issues)
+**Last updated:** December 6, 2026 | **Phase:** 4 (compare and package; video and own-profile run left to the owner)

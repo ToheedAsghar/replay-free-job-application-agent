@@ -144,8 +144,9 @@ def mock_ats(port: int = MOCK_PORT):
         time.sleep(0.05)
     else:
         raise DemoFailure(f"the mock ATS did not start on port {port}")
+    bound = server.servers[0].sockets[0].getsockname()[1]  # port=0 asks the OS for a free one
     try:
-        yield f"http://127.0.0.1:{port}/"
+        yield f"http://127.0.0.1:{bound}/"
     finally:
         server.should_exit = True
         thread.join(timeout=5)

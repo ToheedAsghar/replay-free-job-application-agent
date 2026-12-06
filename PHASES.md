@@ -58,7 +58,7 @@ One branch + one PR per concern, squash merge, user approval before every merge.
 
 ## Phase 4 — Compare and package
 
-- **Start:** pending
+- **Start:** 2026-12-06
 - **Docker smoke run (Task 18, run by the user on their machine, 2026-12-06):**
   - Image: `docker build -t jobagent .` from `mcr.microsoft.com/playwright/python:v1.65.2-noble`; runs as `pwuser`; no `.env`, profile or storage content inside.
   - `docker run --rm jobagent` prints the `jobagent.apply` usage.
