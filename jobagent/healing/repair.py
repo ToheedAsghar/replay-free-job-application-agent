@@ -3,7 +3,7 @@
 The AI maps locators and key-mappings only — action and value always come from
 the playbook, so no AI-authored content can enter a fill. Sensitive questions
 are filtered out of the prompt (V6) and no playbook `value` is ever included.
-The call is metered with `purpose="repair"` (model `gpt-4o`, priced in
+The call is metered with `purpose="repair"` (the provider's strong model, `gpt-4o` for OpenAI, priced in
 pricing.json); it is never retried — the ladder is the only replay-repair path
 (V4 does not apply: this is locator repair, not an AI-answer retry).
 """
@@ -16,6 +16,7 @@ from collections.abc import Callable
 from typing import Any
 
 from jobagent.baseline.agent_a import _llm_visible_snapshot, _sensitive_key
+from jobagent.config import strong_model
 from jobagent.llm.client import LLMClient
 from jobagent.llm.meter import Meter
 
@@ -91,7 +92,7 @@ def make_repair(
     *,
     run_id: str,
     meter: Meter,
-    model: str = "gpt-4o",
+    model: str | None = None,
     sdk: Any | None = None,
 ) -> Callable[[dict[str, Any]], list[dict[str, str]]]:
     """Build the repair callable: exactly one metered `repair` call per invocation.
@@ -102,7 +103,7 @@ def make_repair(
     client = LLMClient(meter=meter, run_id=run_id, sdk=sdk)
 
     def repair(payload: dict[str, Any]) -> list[dict[str, str]]:
-        raw = client.complete(purpose="repair", model=model, messages=repair_messages(payload))
+        raw = client.complete(purpose="repair", model=model or strong_model(), messages=repair_messages(payload))
         return parse_replacements(raw)
 
     return repair

@@ -1,6 +1,6 @@
-"""OpenAI SDK wrapper shared by ALL agents — every call is recorded by the meter.
+"""LLM wrapper (OpenAI, or Gemini via its OpenAI-compatible endpoint) shared by ALL agents — every call is metered.
 
-Unit tests inject a fake `sdk`; real runs resolve OPENAI_API_KEY lazily via config.get_api_key().
+Unit tests inject a fake `sdk`; real runs resolve the provider's key lazily via config.get_api_key().
 """
 
 from __future__ import annotations
@@ -8,7 +8,7 @@ from __future__ import annotations
 import time
 from typing import Any
 
-from jobagent.config import get_api_key
+from jobagent.config import get_api_key, provider_base_url
 from jobagent.llm.meter import Meter
 
 
@@ -24,7 +24,7 @@ class LLMClient:
         if self._sdk is None:
             from openai import OpenAI
 
-            self._sdk = OpenAI(api_key=get_api_key())
+            self._sdk = OpenAI(api_key=get_api_key(), base_url=provider_base_url())
         return self._sdk
 
     def complete(self, *, purpose: str, model: str, messages: list, **kwargs: Any) -> str:

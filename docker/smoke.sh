@@ -20,7 +20,7 @@ done
 
 # With the key unset, any model call would crash, which is what enforces "0 model calls".
 # apply exits 0 only when the success gate passes, which for --mock needs the POST received
-unset OPENAI_API_KEY
+unset OPENAI_API_KEY GEMINI_API_KEY LLM_PROVIDER
 python -m jobagent.apply http://127.0.0.1:8000/ --mock --company Globex \
   --profile test_data/profile.json --store-root "$store"
 

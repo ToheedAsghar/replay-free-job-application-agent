@@ -9,7 +9,7 @@ A browser automation agent that learns to fill job application forms once, then 
 ### Prerequisites
 
 - Python 3.12 or newer
-- OpenAI API key (placed in `.env`)
+- An OpenAI or a Gemini API key (placed in `.env`)
 - Chromium (installed via `playwright install chromium`)
 
 ### Setup
@@ -27,7 +27,8 @@ playwright install chromium
 
 # Set up environment
 cp .env.example .env
-# Edit .env and add your OPENAI_API_KEY
+# Edit .env: add OPENAI_API_KEY or GEMINI_API_KEY, and set LLM_PROVIDER=openai|gemini
+# (if LLM_PROVIDER is unset, the provider whose key is set is used; OpenAI first)
 ```
 
 ### Your profile
@@ -122,7 +123,7 @@ Replay paths are pure code — given the same form and playbook, two runs produc
 ├── PHASES.md                           # Phase timeline + exit-check results
 ├── Makefile                            # make lint / make format / make test
 ├── pyproject.toml                      # Dependencies (pinned) + ruff/isort config
-├── .env.example                        # Template for OPENAI_API_KEY
+├── .env.example                        # Template for LLM_PROVIDER, OPENAI_API_KEY, GEMINI_API_KEY
 ├── Dockerfile                          # Container image (see Docker)
 ├── docker/                             # Smoke script + seed playbook for the container
 ├── specs/validation.md                 # V1–V8 validation rules (single source of truth)
@@ -281,6 +282,7 @@ docker run --rm --ipc=host --entrypoint bash jobagent docker/smoke.sh   # smoke 
 
 # a real job: mount your profile read-only and pass the key
 docker run --rm --ipc=host -v ~/.jobagent:/home/pwuser/.jobagent:ro -e OPENAI_API_KEY jobagent <job-url>
+# with Gemini instead: -e LLM_PROVIDER=gemini -e GEMINI_API_KEY
 ```
 
 The image holds no `.env`, profile or `storage/`. The smoke run replays a seeded playbook (`docker/seed/`, made without any model call by `PYTHONPATH=. python docker/make_seed.py`) against the mock ATS. A playbook learned inside a container is lost when it exits; mount a folder at `/app/storage` to keep it. The folder must be writable by `pwuser` (UID 1001 in this image), so a host-owned bind mount often needs `chmod`/`chown` first; a named volume (`-v jobagent-storage:/app/storage`) avoids that.
@@ -397,7 +399,19 @@ Every LLM call is logged to `storage/runs/tokens.jsonl`:
 }
 ```
 
-Pricing is sourced from `jobagent/llm/pricing.json` (OpenAI official rates).
+Pricing is sourced from `jobagent/llm/pricing.json` (official rates, USD per 1M tokens):
+
+| Provider (`LLM_PROVIDER`) | Role | Model | Input | Output |
+|---|---|---|---|---|
+| `openai` | step decisions, answers | `gpt-4o-mini` | $0.15 | $0.60 |
+| `openai` | repair | `gpt-4o` | $2.50 | $10.00 |
+| `gemini` | step decisions, answers | `gemini-2.5-flash` | $0.30 | $2.50 |
+| `gemini` | repair | `gemini-2.5-pro` (prompts up to 200k tokens) | $1.25 | $10.00 |
+
+Gemini is called through Google's OpenAI-compatible endpoint with `GEMINI_API_KEY`. Gemini 2.5 models
+bill their thinking tokens at the output rate, so Gemini runs may cost more per call than the table suggests.
+The meter uses the up-to-200k rate for `gemini-2.5-pro`; a prompt above 200k tokens (Google charges $2.50 / $15.00 there) would be under-billed, which repair prompts are far too small to reach. It is also unconfirmed whether the compatibility endpoint counts thinking tokens in `completion_tokens`, so check the first real Gemini run's meter row against Google's usage page. The Gemini rows are published prices only: no run has been measured on Gemini yet, and the measured results
+in this repo are all from OpenAI.
 
 ## Documentation
 

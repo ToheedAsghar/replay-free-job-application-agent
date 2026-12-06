@@ -122,3 +122,13 @@ def test_none_content_returns_empty_string(tmp_path: Path) -> None:
         choices=[MagicMock(message=MagicMock(content=None))],
     )
     assert client.complete(purpose="step-decision", model="gpt-4o-mini", messages=[]) == ""
+
+
+def test_sdk_built_with_the_providers_key_and_base_url(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Gemini goes through the OpenAI SDK pointed at Google's compatible endpoint (no network call here)."""
+    monkeypatch.setattr(config, "ENV_PATH", tmp_path / ".env")
+    monkeypatch.setenv("LLM_PROVIDER", "gemini")
+    monkeypatch.setenv("GEMINI_API_KEY", "g-key")
+    sdk = LLMClient(meter=Meter(path=tmp_path / "t.jsonl", pricing=TEST_PRICING))._sdk_client()
+    assert sdk.api_key == "g-key"
+    assert "generativelanguage.googleapis.com" in str(sdk.base_url)

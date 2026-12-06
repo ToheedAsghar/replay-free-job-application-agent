@@ -45,6 +45,13 @@ def test_load_profile_accepts_a_custom_path(tmp_path: Path) -> None:
     assert config.load_profile(custom) == {"standard": {"full_name": "Test"}}
 
 
+@pytest.fixture(autouse=True)
+def _no_provider_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Start every test from a clean provider choice, whatever the developer's shell holds."""
+    for name in ("LLM_PROVIDER", "GEMINI_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+
+
 def test_get_api_key_prefers_process_env_over_file(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv("OPENAI_API_KEY", "from-process-env")
     monkeypatch.setattr(config, "ENV_PATH", tmp_path / ".env")  # no file on purpose
@@ -149,3 +156,42 @@ def test_hide_local_paths_matches_the_home_folder_only_as_a_whole(monkeypatch: p
     monkeypatch.setattr(config.Path, "home", classmethod(lambda cls: cls("/root")))
     text = "/root/a '/root' in /root. but /rootfoo /root-x /root.bak https://x.io/root"
     assert config.hide_local_paths(text, {}) == "~/a '~' in ~. but /rootfoo /root-x /root.bak https://x.io/root"
+
+
+def test_provider_defaults_to_openai_with_its_models(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.setattr(config, "ENV_PATH", tmp_path / ".env")
+    assert config.get_provider() == "openai"
+    assert (config.fast_model(), config.strong_model()) == ("gpt-4o-mini", "gpt-4o")
+    assert config.provider_base_url() is None
+
+
+def test_gemini_selected_by_llm_provider(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(config, "ENV_PATH", tmp_path / ".env")
+    monkeypatch.setenv("LLM_PROVIDER", "gemini")
+    monkeypatch.setenv("GEMINI_API_KEY", "g-key")
+    monkeypatch.setenv("OPENAI_API_KEY", "o-key")  # both set: the choice decides
+    assert config.get_api_key() == "g-key"
+    assert (config.fast_model(), config.strong_model()) == ("gemini-2.5-flash", "gemini-2.5-pro")
+    assert "generativelanguage.googleapis.com" in config.provider_base_url()
+
+
+def test_provider_inferred_from_the_only_key_present(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(config, "ENV_PATH", tmp_path / ".env")
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.setenv("GEMINI_API_KEY", "g-key")
+    assert config.get_provider() == "gemini"
+
+
+def test_unknown_provider_is_rejected(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(config, "ENV_PATH", tmp_path / ".env")
+    monkeypatch.setenv("LLM_PROVIDER", "nope")
+    with pytest.raises(RuntimeError, match="not supported"):
+        config.get_provider()
+
+
+def test_missing_gemini_key_names_gemini_key(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(config, "ENV_PATH", tmp_path / ".env")
+    monkeypatch.setenv("LLM_PROVIDER", "gemini")
+    with pytest.raises(RuntimeError, match="GEMINI_API_KEY"):
+        config.get_api_key()

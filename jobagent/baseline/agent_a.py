@@ -35,6 +35,7 @@ from jobagent.browser.dom import resolve_radio_value as _resolve_radio_value
 from jobagent.browser.session import SUBMIT_LIKE, BrowserSession, SubmitBlockedError, is_local_host
 from jobagent.config import (
     ProfileError,
+    fast_model,
     hide_local_paths,
     llm_profile,
     load_profile,
@@ -319,7 +320,7 @@ class BaselineA:
         client: LLMClient,
         session: BrowserSession,
         profile: dict,
-        model: str = "gpt-4o-mini",
+        model: str | None = None,
         run_id: str | None = None,
         max_steps: int = 30,
         allowed_uploads: Collection[Path] | None = None,
@@ -329,7 +330,7 @@ class BaselineA:
         self.client = client
         self.session = session
         self.profile = profile
-        self.model = model
+        self.model = model or fast_model()
         self.run_id = run_id or uuid4().hex[:12]
         self.max_steps = max_steps
         self.resume = profile_resume(profile)
@@ -780,7 +781,7 @@ def main(argv: list[str] | None = None) -> int:
         help="mock full-submit path: Submit MAY be clicked (real domains are fill-only)",
     )
     parser.add_argument("--run-id", default=None)
-    parser.add_argument("--model", default="gpt-4o-mini")
+    parser.add_argument("--model", default=None, help="model name (default: the provider's fast model)")
     parser.add_argument(
         "--record",
         action="store_true",

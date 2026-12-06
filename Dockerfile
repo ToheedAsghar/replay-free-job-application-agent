@@ -19,6 +19,7 @@ ENV PYTHONPATH=/app
 
 # no .env, profile or storage in the image: mount the profile and pass the key at run time, e.g.
 #   docker run --rm -v ~/.jobagent:/home/pwuser/.jobagent:ro -e OPENAI_API_KEY jobagent <url>
+#   (Gemini: -e LLM_PROVIDER=gemini -e GEMINI_API_KEY instead)
 USER pwuser
 ENTRYPOINT ["python", "-m", "jobagent.apply"]
 CMD ["--help"]

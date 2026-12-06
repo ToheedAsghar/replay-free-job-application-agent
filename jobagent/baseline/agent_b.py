@@ -246,7 +246,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("url", help="form URL to fill")
     parser.add_argument("--mock", action="store_true", help="mock full-submit path (localhost only)")
     parser.add_argument("--run-id", default=None)
-    parser.add_argument("--model", default="gpt-4o-mini")
+    parser.add_argument("--model", default=None, help="model name (default: the provider's fast model)")
     parser.add_argument("--profile", default=None, help="profile JSON (default: ~/.jobagent/profile.json)")
     args = parser.parse_args(argv)
     if args.mock and not is_local_host(urlparse(args.url).hostname or ""):

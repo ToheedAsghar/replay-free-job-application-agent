@@ -4,7 +4,7 @@ Record the screen with a terminal and the editor side by side. Numbers on screen
 commands print; read them, do not round them in your head. Costs are measured (see `PHASES.md`).
 
 **Before recording:** `~/.jobagent/profile.json` is NOT used by these demos (they run on the made-up
-`test_data/profile.json`, so nothing private is on screen). Set `OPENAI_API_KEY` in `.env`. Start from a
+`test_data/profile.json`, so nothing private is on screen). Set `OPENAI_API_KEY` (or `GEMINI_API_KEY` with `LLM_PROVIDER=gemini`) in `.env`; the costs quoted in this script were measured on OpenAI. Start from a
 clean folder: `rm -rf storage/demo-store`.
 
 ## The disclosure (say it in the first minute and again at scenario 4)

@@ -1,4 +1,4 @@
-"""Configuration: .env API-key loading, canonical paths, and the profile loader."""
+"""Configuration: LLM provider and API-key loading (.env), canonical paths, and the profile loader."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import re
+from dataclasses import dataclass
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -40,18 +41,69 @@ def parse_env_file(path: Path) -> dict[str, str]:
     return values
 
 
+@dataclass(frozen=True)
+class Provider:
+    """How to reach one LLM provider. Gemini is reached through Google's OpenAI-compatible
+    endpoint, so the same `openai` SDK and chat.completions call serve both providers."""
+
+    key_env: str
+    base_url: str | None
+    fast_model: str  # step decisions and answers
+    strong_model: str  # the rare repair call
+
+
+PROVIDERS: dict[str, Provider] = {
+    "openai": Provider("OPENAI_API_KEY", None, "gpt-4o-mini", "gpt-4o"),
+    "gemini": Provider(
+        "GEMINI_API_KEY",
+        "https://generativelanguage.googleapis.com/v1beta/openai/",
+        "gemini-2.5-flash",
+        "gemini-2.5-pro",
+    ),
+}
+
+
+def _setting(name: str) -> str:
+    """A setting from the process environment, falling back to the repo .env file ('' when unset)."""
+    return (os.environ.get(name, "").strip()) or parse_env_file(ENV_PATH).get(name, "").strip()
+
+
+def get_provider() -> str:
+    """The LLM provider: LLM_PROVIDER from the environment or .env, else the one that has a key set."""
+    provider = _setting("LLM_PROVIDER").lower()
+    if not provider:  # not chosen: use whichever provider has a key, OpenAI first
+        provider = next((name for name, p in PROVIDERS.items() if _setting(p.key_env)), "openai")
+    if provider not in PROVIDERS:
+        raise RuntimeError(f"LLM_PROVIDER {provider!r} is not supported — choose one of {sorted(PROVIDERS)}")
+    return provider
+
+
+def provider_base_url() -> str | None:
+    """The API base URL the SDK must use for the current provider (None = the SDK default)."""
+    return PROVIDERS[get_provider()].base_url
+
+
+def fast_model() -> str:
+    """The cheap model for step decisions and answers, for the current provider."""
+    return PROVIDERS[get_provider()].fast_model
+
+
+def strong_model() -> str:
+    """The stronger model for the rare repair call, for the current provider."""
+    return PROVIDERS[get_provider()].strong_model
+
+
 def get_api_key() -> str:
-    """Return OPENAI_API_KEY from the process environment, falling back to the repo .env file.
+    """Return the current provider's API key (OPENAI_API_KEY or GEMINI_API_KEY) from the
+    process environment, falling back to the repo .env file.
 
     The key is never printed or logged. Raises RuntimeError when it cannot be found.
     """
-    key = os.environ.get("OPENAI_API_KEY", "").strip()
+    key_env = PROVIDERS[get_provider()].key_env
+    key = _setting(key_env)
     if key:
         return key
-    key = parse_env_file(ENV_PATH).get("OPENAI_API_KEY", "").strip()
-    if key:
-        return key
-    raise RuntimeError("OPENAI_API_KEY not set: export it or put it in .env (see .env.example)")
+    raise RuntimeError(f"{key_env} not set: export it or put it in .env (see .env.example)")
 
 
 def resolve_path(relative: str | Path) -> Path:

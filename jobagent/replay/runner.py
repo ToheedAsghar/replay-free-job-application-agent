@@ -7,7 +7,7 @@ from collections.abc import Callable, Mapping
 from typing import Any
 
 from jobagent.browser.session import BrowserSession
-from jobagent.config import hide_local_paths, llm_profile
+from jobagent.config import fast_model, hide_local_paths, llm_profile
 from jobagent.llm.client import LLMClient
 from jobagent.llm.meter import Meter
 from jobagent.matcher import QuestionMatcher, QuestionResolver
@@ -42,7 +42,7 @@ def make_ask(run_id: str, meter: Meter, profile: dict) -> Callable[[str, str | N
     def ask(question: str, feedback: str | None = None) -> str:
         return client.complete(
             purpose="new-question",
-            model="gpt-4o-mini",
+            model=fast_model(),
             messages=_ask_messages(question, profile, feedback),
         )
 
