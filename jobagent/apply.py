@@ -120,8 +120,11 @@ def _learn(url: str, *, domain: str, profile: dict, store: PlaybookStore, meter:
     return builder.ats_family if save_playbook(builder, store, replace=replace) else None
 
 
-def _submit(session: BrowserSession, result: ReplayResult, *, mock: bool) -> GateResult:
-    """The shared success gate over a replayed form; only the mock path clicks Submit."""
+def _submit(session: BrowserSession, result: ReplayResult, *, mock: bool) -> tuple[GateResult, tuple[int, int]]:
+    """The shared success gate over a replayed form, and (filled, total) of its required fields.
+
+    Only the mock path clicks Submit. A required field counts as filled unless the gate names it.
+    """
     _, index = build_field_index(session.snapshot())
     button = next(
         (entry for key, entry in index.items() if entry["kind"] == "button" and SUBMIT_LIKE.search(key)), None
@@ -134,16 +137,29 @@ def _submit(session: BrowserSession, result: ReplayResult, *, mock: bool) -> Gat
     # the fields replay left empty or could not fill, named by the gate (a failure reads "<field> (via ...): why")
     named = (entry.split(" (via ", 1)[0].split(": ", 1)[0] for entry in result.failed)
     failed_fields = [*result.unfilled, *(name for name in named if name in index)]  # run-level failures are not fields
-    return success_gate(
+    required = [key for key, entry in index.items() if entry.get("required") and entry["kind"] != "button"]
+    missed = set(failed_fields)
+    counts = (sum(1 for key in required if key not in missed), len(required))
+    gate = success_gate(
         required_fields_correct=result.ok,
         submit_found=button is not None,
         submit_clicked=clicked,
         post_received=received,
         failed_fields=tuple(dict.fromkeys(failed_fields)),
     )
+    return gate, counts
 
 
-def _manifest_replay(url: str, run_id: str, *, ok: bool, failed: list[str], started: float, meter: Meter) -> None:
+def _manifest_replay(
+    url: str,
+    run_id: str,
+    *,
+    ok: bool,
+    failed: list[str],
+    started: float,
+    meter: Meter,
+    required: tuple[int, int] | None = None,
+) -> None:
     append_manifest(
         agent="ours",
         leg="replay",
@@ -152,6 +168,7 @@ def _manifest_replay(url: str, run_id: str, *, ok: bool, failed: list[str], star
         ok=ok,
         failed_checks=failed,
         wall_seconds=time.perf_counter() - started,
+        required=required,
         path=manifest_path_for(meter.path),
     )
 
@@ -214,7 +231,7 @@ def main(argv: list[str] | None = None) -> int:
             )
             print(f"--- replay (ats_family: {result.ats_family}) ---")
             print_result(result)
-            gate = _submit(session, result, mock=args.mock)
+            gate, required = _submit(session, result, mock=args.mock)
     except RunLimitExceeded as exc:
         print(f"run stopped (V8): {exc}")
         if run_id is not None:  # a stopped replay is still a run: it counts as a failure in the metrics
@@ -230,7 +247,9 @@ def main(argv: list[str] | None = None) -> int:
         failed=list(gate.failed_checks),
         started=replay_started,
         meter=meter,
+        required=required,
     )
+    print(f"required fields: {required[0]} of {required[1]} filled")
     totals = meter.totals(run_id)
     tokens = totals["prompt_tokens"] + totals["completion_tokens"]
     print(f"replay LLM calls: {totals['calls']}, tokens: {tokens}, cost ${totals['cost_usd']:.6f}")

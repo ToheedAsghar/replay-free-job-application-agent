@@ -348,6 +348,20 @@ def test_apply_writes_a_manifest_row_per_leg_beside_the_meter(tmp_path: Path, mo
     assert rows[0]["run_id"] != rows[1]["run_id"]
 
 
+def test_apply_prints_and_records_how_many_required_fields_the_replay_filled(
+    tmp_path: Path, mock_url: str, llm, capsys
+) -> None:
+    # Task 38: the transfer table reports required fields filled of total for every replay
+    llm.script = _mock_learn_script()
+    assert _run(mock_url, tmp_path / "store", "--mock", "--company", "Globex") == 0
+    out = capsys.readouterr().out
+    rows = [json.loads(line) for line in (llm.meter_path.parent / "manifests.jsonl").read_text().splitlines()]
+    learn, replay = rows
+    assert replay["required_total"] > 0 and replay["required_filled"] == replay["required_total"]
+    assert f"required fields: {replay['required_total']} of {replay['required_total']} filled" in out
+    assert learn["required_total"] is None and learn["required_filled"] is None  # not measured on that leg
+
+
 def test_a_run_limit_stop_during_replay_still_writes_its_manifest_row(
     tmp_path: Path, mock_url: str, llm, monkeypatch: pytest.MonkeyPatch
 ) -> None:
