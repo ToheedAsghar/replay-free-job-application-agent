@@ -61,6 +61,7 @@ def replay_once(
     ask: Callable[[str, str | None], str] | None,
     repair: Callable[[dict[str, Any]], list[dict[str, str]]],
     family: str | None = None,
+    ask_option: Callable[[str, list[str], str | None], str | None] | None = None,
 ) -> ReplayResult:
     """Replay the stored playbook once, with the V8 limits of a replay run."""
     templates = FreeTextTemplates(profile["templates"])
@@ -87,6 +88,7 @@ def replay_once(
         matcher=resolver.answer,
         ask_matcher=ask_resolver.answer if ask_resolver else None,
         repair=repair,
+        ask_option=ask_option,  # Task 37: one bounded call per unknown non-sensitive dropdown, saved after V2
         guard=RunGuard(
             run_id=run_id,
             meter=meter,

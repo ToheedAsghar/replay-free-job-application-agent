@@ -142,6 +142,7 @@ Replay paths are pure code — given the same form and playbook, two runs produc
 │   ├── browser/
 │   │   ├── session.py                  # Playwright + hard Submit block + domain check
 │   │   ├── snapshot.py                 # Form-scoped a11y snapshot (compact JSON)
+│   │   ├── combobox.py                 # Custom-dropdown driver: options, pick, read back
 │   │   └── dom.py                      # Field identification + V2 read-back helpers
 │   ├── apply.py                        # `python -m jobagent.apply <url>`: the one command
 │   ├── baseline/
@@ -162,6 +163,8 @@ Replay paths are pure code — given the same form and playbook, two runs produc
 │   ├── matcher/
 │   │   ├── matcher.py                  # Question matcher (V7)
 │   │   ├── mapping.py                  # Value → dropdown option mapping
+│   │   ├── profile_answers.py          # Dropdown answers from the profile, by code
+│   │   ├── ask_option.py               # One bounded call for an unknown dropdown
 │   │   ├── normalize.py                # Question normalization + similarity
 │   │   ├── resolver.py                 # Sensitive → matcher → one metered AI call
 │   │   └── canonical.json              # Canonical questions
@@ -355,11 +358,12 @@ The profile is `~/.jobagent/profile.json` plus `resume.pdf` beside it (setup abo
 
 `sensitive.consent_demographic_data` is your own answer to the demographic-data consent box (`"Yes"` checks it; anything else leaves it unchecked). It has no default: set it yourself. If it is missing, the box stays empty and the run reports `ok: False`. The AI never answers it. `sensitive.consent_privacy_policy` works the same way for a candidate privacy-policy agreement (`"Yes"` picks the one "I agree" option). Other consent boxes (data retention, marketing) are not covered.
 
-**Custom dropdowns** (Greenhouse's searchable lists) are filled by code from the profile, never by the model, and a required one the profile cannot answer fails the run by name:
+**Custom dropdowns** (Greenhouse's searchable lists) are filled by code from the profile whenever the profile answers them:
 - `standard.country`, `standard.region` and `standard.city` answer "Country", "Which state or province do you reside in?" and the "Location (City)" search (it types the city and picks the one option that also names your region).
 - A fact's `value` is for `standard.country` (United States if unset). A question naming another country uses `by_country`; without an entry for that country the field fails rather than reusing your US answer.
 - `history.previous_employers` answers "Have you ever worked for <company>?": Yes only for a listed company. Without `history` that question fails.
 - Any `sensitive` value may be a list of fallbacks: forms word the same answer differently ("No military service", "I have never served in the military"), and the first one that matches a live option is used. A decline ("Prefer not to say") also matches the form's own decline wording ("I don't wish to answer").
+- A required, non-sensitive dropdown the profile does not answer (a preferred office, say) gets one AI call that sees only the question, the live options and your `standard`, `facts` and `history`. The reply must be one of the options, or the AI declines and the field fails by name. The pick is saved, so the next run is free. `python -m jobagent.replay --no-ask` turns this off. A sensitive question is never asked, and neither is one your profile should answer but has no value for: those fail by name.
 
 `facts.current_employer` answers the "Current company / employer" question. If you leave it out, that field stays empty and the run reports `ok: False`; the model is never asked for it.
 
@@ -389,7 +393,7 @@ For public job discovery, the agent uses public ATS boards APIs only:
 
 See [`docs/edge-cases.md`](docs/edge-cases.md) for detailed handling:
 
-- **Custom react-select dropdowns** — skipped (requires script execution). Common on Greenhouse (work-auth, sponsorship, EEO).
+- **Custom react-select dropdowns** — filled from the profile, or by one bounded AI call for a non-sensitive question the profile does not hold; a required one left empty fails the run by name.
 - **External scripts** (reCAPTCHA, etc.) — transient, may change field keys live
 - **Resume upload** — transient DOM node on some forms; handled with bounded wait
 - **Shadow DOM / iframes** — not currently supported

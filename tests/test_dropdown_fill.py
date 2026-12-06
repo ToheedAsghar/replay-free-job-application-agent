@@ -169,7 +169,7 @@ def _learn(tmp_path: Path, url: str):
     return store, builder.ats_family
 
 
-def _replay(store, family: str, url: str):
+def _replay(store, family: str, url: str, ask_option=None):
     from jobagent.replay import FreeTextTemplates, ReplayExecutor
 
     profile = config.load_profile(config.TEST_PROFILE_PATH)
@@ -180,6 +180,7 @@ def _replay(store, family: str, url: str):
             templates=FreeTextTemplates(profile["templates"]),
             profile=profile,
             context={"company": "Acme", "role": "Senior Engineer"},
+            ask_option=ask_option,
         )
         result = executor.run(url, family=family)
         return result, _picked(session)
@@ -206,3 +207,63 @@ def test_replay_fills_a_dropdown_with_no_recorded_step_from_the_profile(tmp_path
     assert picked["question_pronouns"] == "They/them/theirs"
     pronouns = next(a for a in result.actions if a.field == "Pronouns *")
     assert pronouns.source == "profile"
+
+
+# ── Task 37: one bounded call for a dropdown the profile cannot answer, saved for the next replay ──
+
+OFFICE = "What is your preferred office location?*"
+
+
+def test_replay_asks_once_for_an_unknown_dropdown_then_reuses_the_saved_answer(tmp_path: Path, dropdowns_url) -> None:
+    store, family = _learn(tmp_path, dropdowns_url)  # learned on the page without the office question
+    asked: list[tuple[str, list[str], str | None]] = []
+
+    def ask_option(question: str, options: list[str], hint: str | None) -> str | None:
+        asked.append((question, list(options), hint))
+        return "Remote"
+
+    first, picked = _replay(store, family, dropdowns_url + "?extra=1", ask_option)
+    assert first.ok, (first.failed, first.unfilled)
+    assert picked["question_office"] == "Remote"
+    assert asked == [(OFFICE, ["New York, NY", "Menlo Park, CA", "Remote"], None)]  # one call, live options only
+    assert next(a for a in first.actions if a.field == OFFICE).source == "asked"
+
+    second, picked = _replay(store, family, dropdowns_url + "?extra=1", ask_option)
+    assert second.ok and picked["question_office"] == "Remote"
+    assert len(asked) == 1  # V5: saved after the read-back, so the next replay is free
+    assert next(a for a in second.actions if a.field == OFFICE).source == "saved"
+
+
+def test_replay_reports_an_unknown_dropdown_unfilled_when_the_model_abstains(tmp_path: Path, dropdowns_url) -> None:
+    store, family = _learn(tmp_path, dropdowns_url)
+    result, picked = _replay(store, family, dropdowns_url + "?extra=1", lambda question, options, hint: None)
+    assert not result.ok
+    assert OFFICE in result.unfilled
+    assert "question_office" not in picked
+    assert store.load_answers(config.profile_fingerprint(config.load_profile(config.TEST_PROFILE_PATH))) == {}
+
+
+def test_replay_never_asks_about_a_sensitive_dropdown(tmp_path: Path, dropdowns_url) -> None:
+    from jobagent.replay import FreeTextTemplates, ReplayExecutor
+
+    store, family = _learn(tmp_path, dropdowns_url)
+    profile = copy.deepcopy(config.load_profile(config.TEST_PROFILE_PATH))
+    profile["sensitive"]["race"] = "Martian"  # no live option means it: V6 says never ask, whatever the options
+    playbook = store.load(family)
+    playbook.steps = [step for step in playbook.steps if "ethnicit" not in step.field]
+    playbook.profile_id = config.profile_fingerprint(profile)  # the same learn, stamped for this profile
+    store.save(playbook)
+    asked: list[str] = []
+    with BrowserSession(expected_domain="127.0.0.1") as session:
+        executor = ReplayExecutor(
+            session=session,
+            store=store,
+            templates=FreeTextTemplates(profile["templates"]),
+            profile=profile,
+            context={"company": "Acme", "role": "Senior Engineer"},
+            ask_option=lambda question, options, hint: asked.append(question) or options[0],
+        )
+        result = executor.run(dropdowns_url, family=family)
+        picked = _picked(session)
+    assert asked == []
+    assert not result.ok and "question_ethnicity" not in picked

@@ -17,6 +17,7 @@ is budget-checked and every executed fill is counted (V8) — not just repairs.
 
 from __future__ import annotations
 
+import json
 import logging
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -95,7 +96,7 @@ class ReplayAction:
     field: str
     action: str
     value: str
-    source: str  # "playbook" | "template" | "matcher" | "profile" (a custom dropdown with no recorded step)
+    source: str  # "playbook" | "template" | "matcher" | dropdowns with no step: "profile" | "saved" | "asked"
 
 
 @dataclass(frozen=True)
@@ -135,6 +136,7 @@ class ReplayExecutor:
         ask_matcher: Callable[[str], str | None] | None = None,
         repair: Callable[[dict[str, Any]], list[dict[str, str]]] | None = None,
         guard: RunGuard | None = None,
+        ask_option: Callable[[str, list[str], str | None], str | None] | None = None,
     ) -> None:
         self.session = session
         self.store = store
@@ -144,6 +146,7 @@ class ReplayExecutor:
         self.ask_matcher = ask_matcher
         self.repair = repair
         self.guard = guard
+        self.ask_option = ask_option  # Task 37: one bounded call for a non-sensitive dropdown (caller-metered)
         self.profile = profile  # custom dropdowns with no recorded step are answered from it, by code
         self.profile_id = profile_fingerprint(profile)
         self.resume = profile_resume(profile)  # the only file replay ever uploads
@@ -695,8 +698,10 @@ class ReplayExecutor:
         """A custom dropdown with no recorded step: the profile answers it by code (0 calls), as in learn.
 
         Same rules as Baseline A (`profile_answers`: V6, fixed profile keys, V7 facts; `choose_option`: one
-        live option by meaning). One the profile cannot answer stays unfilled and is reported — the ask pass
-        never sees a dropdown (Task 37 adds one bounded call for non-sensitive ones).
+        live option by meaning). A non-sensitive required question the profile does not hold (or answers with
+        no single matching option) uses an answer saved by an earlier run, else ONE injected `ask_option`
+        call (Task 37), saved after its read-back (V5) so the next run is free. A sensitive question, or one
+        the profile should answer but has no value for, is never asked and stays unfilled (reported).
         """
         from jobagent.matcher.profile_answers import answer, choose_option
 
@@ -705,13 +710,32 @@ class ReplayExecutor:
             if entry is None or entry["kind"] != "combobox" or key in filled or key in failed_keys:
                 continue
             found = answer(key, self.profile)
-            if found is None or not found.values:
-                continue  # a required one is reported unfilled
+            if found is not None and not found.values:
+                continue  # known question, no profile value: reported unfilled, never asked
+            if found is None and not entry.get("required"):
+                continue
+            source = "profile"
             try:
-                option = choose_option(found, combobox.options(self.session.page, entry, query=found.query), key)
+                options = combobox.options(self.session.page, entry, query=found.query if found else None)
+                option = choose_option(found, options, key) if found is not None else None
                 if option is None:
-                    raise ValidationError("V7", f"no live option means the profile's answer ({found.source})")
+                    if _sensitive_key(key) or (found is not None and found.source.startswith("sensitive:")):
+                        raise ValidationError("V6", "no live option means the profile's sensitive answer")
+                    saved = self.store.load_answers(self.profile_id).get(key)
+                    if saved in options:
+                        option, source = saved, "saved"
+                    elif self.ask_option is not None:
+                        if self.guard is not None:
+                            self.guard.check_budget()  # V8: like any AI call
+                        option, source = self.ask_option(key, options, found.values[0] if found else None), "asked"
+                    if option is None:
+                        continue  # nothing may answer it: a required one is reported unfilled
                 self._execute_and_verify(key, "select_option", option, entry, entry["selector"])
+                if source == "asked":  # V5: persisted only after V1 (live option) and the V2 read-back passed
+                    raw = json.dumps({"action": "select_option", "field": key, "value": option})
+                    self.store.save_answer(
+                        question=key, raw=raw, fields=[key], options={key: options}, profile_id=self.profile_id
+                    )
             except RunLimitExceeded:
                 raise
             except Exception as exc:  # noqa: BLE001 — reported per field, the run continues
@@ -720,7 +744,7 @@ class ReplayExecutor:
                 failed_keys.add(key)
                 continue
             filled.add(key)
-            actions.append(ReplayAction(key, "select_option", option, "profile"))
+            actions.append(ReplayAction(key, "select_option", option, source))
 
     def _replacement_locates(self, page_key: str, entry: dict[str, Any], selector: str) -> bool:
         """V1-analog locator check (+ sibling guard) for one repair replacement.

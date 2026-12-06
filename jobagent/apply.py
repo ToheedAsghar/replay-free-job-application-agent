@@ -28,6 +28,7 @@ from jobagent.config import ProfileError, load_profile
 from jobagent.healing import make_repair
 from jobagent.llm.client import LLMClient
 from jobagent.llm.meter import Meter
+from jobagent.matcher.ask_option import make_ask_option
 from jobagent.metrics.manifest import append_manifest, manifest_path_for
 from jobagent.recorder import PlaybookBuilder, PlaybookStore, ats_family
 from jobagent.replay.executor import ReplayResult
@@ -206,6 +207,10 @@ def main(argv: list[str] | None = None) -> int:
                 ask=make_ask(run_id, meter, profile),
                 repair=make_repair(run_id=run_id, meter=meter),
                 family=family,
+                # the client is built only if a dropdown is actually asked: a replay that asks nothing makes none
+                ask_option=lambda question, options, hint: make_ask_option(
+                    LLMClient(meter=meter, run_id=run_id), profile
+                )(question, options, hint),
             )
             print(f"--- replay (ats_family: {result.ats_family}) ---")
             print_result(result)

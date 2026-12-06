@@ -19,7 +19,7 @@ Last updated: 2026-12-06 (after Task 21 — re-key keeps both names; earlier: Ta
 
 | # | Edge case | Status |
 |---|-----------|--------|
-| 1 | Custom dropdowns | filled and replayed, tested (Tasks 32–36); unknown questions: Task 37 |
+| 1 | Custom dropdowns | filled, replayed and asked once when unknown, tested (Tasks 32–37); real-model run: Checkpoint J |
 | 2 | Searchable dropdowns | tested (Tasks 34–35) |
 | 3 | Resume upload + auto-fill overwrite | tested |
 | 4 | Iframes | known limitation |
@@ -91,6 +91,25 @@ page cleared through the same path; no test makes a page clear a dropdown, so th
 the real Affirm form: 6 of 6 replayed, IDENTICAL twice, 0 calls (`PHASES.md`). Tests:
 `tests/test_dropdown_fill.py::test_replay_fills_learned_dropdowns_with_zero_calls_and_the_same_actions`,
 `::test_replay_fills_a_dropdown_with_no_recorded_step_from_the_profile`.
+**Lazy lists (Checkpoint J, 2026-12-07):** the real Affirm Country list is loaded by its first open, and
+the open menu never shows it (0 options however long it stays open; 244 on the next open). The driver now
+closes an empty first open and opens it once more before typing a query or giving up. Test:
+`tests/test_combobox.py::test_a_list_loaded_by_its_first_open_is_read_on_that_first_call` (fixture Country
+behaves the same way). Cost: an async search list now waits up to 2 s longer before its query is typed.
+**Task 37 (done, not yet run against a real model):** a required, non-sensitive dropdown the profile does
+not answer (or answers with no single matching option, like Cloudflare's sentence-style relocation options)
+gets one bounded call (`jobagent/matcher/ask_option.py`). The call sees the question, the live options and
+the profile's `standard` (no resume path), `facts` and `history`; never `sensitive`. The reply must be one
+exact live option or `null` (abstain), checked by V1, with one V4 retry. More than 40 options: no call,
+failed by name. An abstention leaves the field empty and the gate names it. Learn records the pick as a
+playbook step after its read-back; replay saves it in the answer store after its read-back (V5), so the next
+replay uses it at 0 calls (source `saved`). A sensitive question, or one the profile should answer but holds
+no value for (a country `by_country` does not cover), is never asked. `replay --no-ask` turns the call off.
+Risk: Robinhood's legal attestations (law degree, state bar, government officials) are now asked, and the
+model may abstain or pick an option the applicant would not; the pick is shown in the run output. Tests:
+`tests/test_ask_option.py`, `tests/test_dropdown_fill.py::test_replay_asks_once_for_an_unknown_dropdown_then_reuses_the_saved_answer`,
+`::test_replay_reports_an_unknown_dropdown_unfilled_when_the_model_abstains`,
+`::test_replay_never_asks_about_a_sensitive_dropdown`.
 
 ### 2. Searchable dropdowns — known limitation
 
