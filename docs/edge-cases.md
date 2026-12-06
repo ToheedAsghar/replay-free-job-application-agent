@@ -20,7 +20,7 @@ Last updated: 2026-12-06 (after Task 21 — re-key keeps both names; earlier: Ta
 | # | Edge case | Status |
 |---|-----------|--------|
 | 1 | Custom dropdowns | gate counts required ones (Task 32); filling: Phase 5 Tasks 34–37 |
-| 2 | Searchable dropdowns | known limitation |
+| 2 | Searchable dropdowns | driven by typing (Task 34); value choice: Task 35 |
 | 3 | Resume upload + auto-fill overwrite | tested |
 | 4 | Iframes | known limitation |
 | 5 | Shadow DOM | known limitation |
@@ -68,11 +68,23 @@ has 12 required custom dropdowns, so its learn leg now fails the gate until Task
 of them (preferred office, relationships with employees, government officials) are questions the profile
 does not hold: they need Task 37's one bounded call or they fail by name. Its parity test keeps the
 2026-12-05 capture's scope (no dropdowns) and checks that the required dropdowns now reach the index.
+**Task 34 (done):** `jobagent/browser/combobox.py` drives a react-select dropdown: it opens the box, reads
+the options from that dropdown's own listbox (the phone widget's `role=option` list is never mixed in),
+clicks the option with the exact text (an option not in the live list is refused before any click, V1),
+and reads back the option the reopened list marks `aria-selected` (Country shows only `+1`). `read_field`
+uses it, so V2 and the final read-back cover dropdowns in every agent. Fixture: mock `/dropdowns`
+(`mock_ats/dropdowns.py`, the six Affirm questions renamed to Acme), tests `tests/test_combobox.py`.
+**Checked on the real Affirm form (2026-12-07, free, fill-only, no model call):** all 6 dropdowns picked and
+read back correctly in 4.5 s.
 
 ### 2. Searchable dropdowns — known limitation
 
 Type-to-filter comboboxes need input + wait-for-filter + option pick — not implemented.
 Pointer: same Phase 2 matcher/mapping work as entry 1; no test yet.
+
+**Task 34 (done):** the driver types a query when a list is empty until searched, and when the wanted
+option is not listed yet. Checked on the real Figma form (2026-12-07, free): "Location (City)" lists nothing
+until typed; "Springfield" lists 8 towns, and a pick reads back. Choosing *which* town is Task 35.
 
 ### 3. Resume upload + auto-fill overwrite — tested
 

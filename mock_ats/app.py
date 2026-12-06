@@ -13,6 +13,8 @@ from __future__ import annotations
 from fastapi import FastAPI, File, Form, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse
 
+from mock_ats.dropdowns import dropdowns_html
+
 app = FastAPI(title="Mock ATS (variant A)")
 app.state.submissions = []  # readable before any POST — no lazy init
 
@@ -69,6 +71,12 @@ FORM_HTML = """<!doctype html>
 def get_form() -> str:
     """Serve the fillable application form."""
     return FORM_HTML
+
+
+@app.get("/dropdowns", response_class=HTMLResponse)
+def get_dropdowns() -> str:
+    """Phase 5 fixture: react-select-style custom dropdowns (fill-only; nothing is posted)."""
+    return dropdowns_html()
 
 
 @app.post("/")

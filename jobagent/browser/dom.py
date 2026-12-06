@@ -73,6 +73,10 @@ def read_field(page: Any, entry: dict[str, Any], value: str | None = None) -> st
         )
     if kind == "button":
         return ""
+    if kind == "combobox":
+        from jobagent.browser import combobox  # the custom-dropdown driver (Phase 5)
+
+        return combobox.read(page, entry)
     if kind == "checkbox":
         return page.evaluate(
             "s => { const el = document.querySelector(s); return el && el.checked ? 'checked' : 'unchecked'; }",
