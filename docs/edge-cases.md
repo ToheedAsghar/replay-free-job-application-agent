@@ -36,6 +36,7 @@ Last updated: 2026-12-06 (after Task 21 — re-key keeps both names; earlier: Ta
 | 15 | Company-specific free text learned on another company | tested |
 | 16 | "Current company" question with no profile value | tested |
 | 17 | A repair re-keys a field and breaks the other forms of the family | tested |
+| 18 | A repair reply that misses a step makes later replays pay again | mechanism measured, repeat not measured |
 
 ## Entries
 
@@ -275,3 +276,29 @@ field that another step owns (`::test_alias_never_shadows_another_steps_live_fie
 
 Limit: the alias list grows by one name per re-key and is never pruned. Two different learned
 fields that drift to the same label are still ambiguous, as before.
+
+### 18. A repair reply that misses a step makes later replays pay again — mechanism measured, repeat not measured
+
+Task 22 asked why a second full demo run spent 2 `repair` calls on replay 4 where 0 were expected.
+Free evidence from `storage/runs/tokens.jsonl` (no new call made):
+
+- **The mechanism.** `python -m jobagent.replay` makes 2 attempts per invocation. If the single repair
+  reply leaves a learned step unplaced, the step stays unplaced in the playbook, and each later attempt
+  asks for repair again: exactly 2 calls per replay until the step is healed. The test
+  `tests/test_healing.py::test_duplicate_label_upload_with_empty_repair_fails_run_and_keeps_store`
+  pins the per-attempt call and that nothing is patched.
+- **Rows that show it.** The demo iterations on 2026-12-05 (rows 226-229): replay 4 and replay 5 each
+  paid 2 `repair` rows, both with a 5-token completion (an empty array) and an unchanged 1,474-token
+  prompt. Those runs predate `4c00b2e` (2026-12-06 00:19, "give repair the failed selectors"), which
+  is the gap PR #26 closed.
+- **The approved run.** After that fix (row 252): one `repair` row, 2,596 prompt + 205 completion
+  tokens, mapping every drifted step, and 0 rows on replays 4 and 5.
+- **What is NOT known.** The post-fix "second full demo run" is not in the log (rows 253-268 are
+  learn-only runs of 808-864 prompt tokens), so the 2-call repeat on replay 4 cannot be tied to rows.
+  `LLMClient` sets no temperature, so the repair reply is sampled and its completeness can vary
+  between runs. That is a hypothesis, not a measured cause.
+
+**Status:** the "0 tokens on replay" claim rests on one clean logged run until the repro plan is run
+(3 runs of `demo/scenario4_broken.py`, about $0.01 each, stopping at the first repeat). It needs the
+user's go-ahead. If a repeat shows up, the candidate fix is `temperature=0` on the repair call,
+with a test written first.
