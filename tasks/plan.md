@@ -429,7 +429,7 @@ Tasks 19–22 known issues ─► Checkpoint G                │
   - *Files:* `docs/research.md`
   - *Scope:* M
 
-- [ ] **Task 31: `write-demo-script-and-submission-drafts`** — `docs/demo-script.md`: a 5–10 minute shot list with the exact commands per scenario, what to say, and the required disclosure (which break surface was used and that we broke the page ourselves). `docs/submission.md`: the draft email to shohzotnurullayev@gmail.com, daily-update drafts, the booking-link reminder. Final README polish (metrics link, Docker, validation lines linking to `specs/validation.md`, "templates, not AI answers"). **You** record the video and send the email.
+- [x] **Task 31: `write-demo-script-and-submission-drafts`** (done: this PR; you record the video and send the email) — `docs/demo-script.md`: a 5–10 minute shot list with the exact commands per scenario, what to say, and the required disclosure (which break surface was used and that we broke the page ourselves). `docs/submission.md`: the draft email to shohzotnurullayev@gmail.com, daily-update drafts, the booking-link reminder. Final README polish (metrics link, Docker, validation lines linking to `specs/validation.md`, "templates, not AI answers"). **You** record the video and send the email.
   - *Acceptance criteria:*
     - [ ] every command in the script was run once and its output matches
     - [ ] the email lists each deliverable with a working path or link

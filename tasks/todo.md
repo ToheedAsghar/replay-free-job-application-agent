@@ -115,7 +115,7 @@ Context: tasks/plan.md · one branch + one PR per task · user approves every me
   - Deps: Task 24 · Scope: S
 - [x] **Task 30: finish-research-doc** (numbers wait for your approval) — Q1, Q4, Q7 filled from measured numbers; 8 questions; ≤5pp
   - Deps: Checkpoint H, Task 29 · Scope: M
-- [ ] **Task 31: write-demo-script-and-submission-drafts** — shot list, email + daily-update drafts, README final polish; you record and send
+- [x] **Task 31: write-demo-script-and-submission-drafts** (you record and send) — shot list, email + daily-update drafts, README final polish; you record and send
   - Deps: Tasks 17, 18, 28, 30 · Scope: M
 
 ### Checkpoint I — Phase 4 exit check (user present)
