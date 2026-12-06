@@ -86,4 +86,6 @@ One branch + one PR per concern, squash merge, user approval before every merge.
   - **What this does not show:** a cross-company transfer (cloudflare shares affirm's family fingerprint, so a replay there is a transfer and is not 0 calls); a repeat-run saving beyond one replay; any run on the user's own profile (Checkpoint F is still open).
   - **Other paid verification the same day (own logs, `storage/runs-verify`):** Baseline B on the mock form with the real model found three bugs the fake SDK could not (it clicked Submit with a field unfilled and crashed, a fenced JSON reply failed to parse, the retry dropped the Submit click), fixed test-first, then ok=True in 2 calls, $0.000398. Scenario 3: the new question cost exactly 1 call (426 tokens, $0.000075), the re-run 0. Scenario 1 (affirm): learn 9 calls, 12,368 tokens, $0.001939, then 0 rows. Scenario 4 x3: no repair-call repeat (docs/edge-cases.md #18).
 
+- **Research doc (Task 30):** all 8 questions answered, no unmeasured slot left; exported to PDF with Chromium (A4, 11 pt, 20 mm margins) it is **5 pages** (page 5 about a quarter full), counted from the PDF, not estimated. Numbers come from this file and `docs/metrics.md`.
+
 - **Exit check:** pending — three-way metrics table, research doc measured numbers, README, Dockerfile smoke run, demo video, deliverable packaging.

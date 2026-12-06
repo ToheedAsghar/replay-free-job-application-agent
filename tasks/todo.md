@@ -113,7 +113,7 @@ Context: tasks/plan.md · one branch + one PR per task · user approves every me
 
 - [x] **Task 29: measure-snapshot-vs-full-page-tokens** — tokenizer count, no LLM calls · *needs: `tiktoken` OK*
   - Deps: Task 24 · Scope: S
-- [ ] **Task 30: finish-research-doc** — Q1, Q4, Q7 filled from measured numbers; 8 questions; ≤5pp
+- [x] **Task 30: finish-research-doc** (numbers wait for your approval) — Q1, Q4, Q7 filled from measured numbers; 8 questions; ≤5pp
   - Deps: Checkpoint H, Task 29 · Scope: M
 - [ ] **Task 31: write-demo-script-and-submission-drafts** — shot list, email + daily-update drafts, README final polish; you record and send
   - Deps: Tasks 17, 18, 28, 30 · Scope: M

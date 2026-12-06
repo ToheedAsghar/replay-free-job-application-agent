@@ -419,7 +419,7 @@ Tasks 19–22 known issues ─► Checkpoint G                │
   - *Files:* `demo/measure_snapshot.py`, `pyproject.toml`, test
   - *Scope:* S
 
-- [ ] **Task 30: `finish-research-doc`** — fill the **[measured in Phase 4]** slots in `docs/research.md` (Q1 from Task 29, Q7 from Checkpoint H), write **Q4** (self-healing, from the Task 14 numbers) and **Q7**, and check the 5-page cap and all 8 questions.
+- [x] **Task 30: `finish-research-doc`** (done: this PR; numbers wait for your Checkpoint H approval) — fill the **[measured in Phase 4]** slots in `docs/research.md` (Q1 from Task 29, Q7 from Checkpoint H), write **Q4** (self-healing, from the Task 14 numbers) and **Q7**, and check the 5-page cap and all 8 questions.
   - *Acceptance criteria:*
     - [ ] all 8 questions answered; no remaining "[measured in Phase 4]" slot; every number cites its source (`PHASES.md` or `docs/metrics.md`)
     - [ ] length ≤5 pages when exported (page count checked, not guessed)
