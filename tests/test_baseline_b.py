@@ -223,3 +223,17 @@ def test_mock_is_refused_on_a_non_local_url(module: str, capsys) -> None:
         main(["https://job-boards.greenhouse.io/x/jobs/1", "--mock", "--profile", str(config.TEST_PROFILE_PATH)])
     assert exc.value.code == 2
     assert "localhost" in capsys.readouterr().err
+
+
+def test_an_unfillable_sensitive_field_never_reaches_the_retry_prompt(tmp_path: Path, sensitive_url: str) -> None:
+    """V6: the profile has no answer for a required sensitive field; the retry must not name it or be spent on it."""
+    reply = _page_reply([{"action": "fill_text", "field": "Full name", "value": "Jordan Example"}])
+    client, sdk = _script_client(tmp_path, "b-sens-retry", [reply, reply])
+    profile = config.load_profile(config.TEST_PROFILE_PATH)
+    del profile["sensitive"]["how_did_you_hear"]  # the code cannot fill it, and the model must not be asked to
+    with BrowserSession(expected_domain="127.0.0.1", allow_submit=False) as session:
+        gate = BaselineB(client=client, session=session, profile=profile, run_id="b-sens-retry").run(sensitive_url)
+    assert not gate.ok  # a required field is empty, so the run is not verified
+    for call in sdk.chat.completions.create.call_args_list:
+        assert "How did you hear" not in json.dumps(call.kwargs["messages"])
+    assert sdk.chat.completions.create.call_count == 1  # no retry is spent on a field the model cannot fill

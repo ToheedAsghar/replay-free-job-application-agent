@@ -195,7 +195,9 @@ class BaselineB(BaselineA):
                         elif error:
                             errors[error.split(":", 1)[0]] = error
                     if not errors:  # a reply with no bad action can still have left a required field out (V2)
-                        errors = {k: f"{k}: {p}" for k, p in self._final_problems(index, filled, page_required).items()}
+                        problems = self._final_problems(index, filled, page_required)
+                        # V6: a sensitive field the code could not fill is never named to the model (pages_ok still counts it)
+                        errors = {k: f"{k}: {p}" for k, p in problems.items() if _sensitive_key(k) is None}
                     if not errors:
                         break
                     feedback = "; ".join(errors.values())
