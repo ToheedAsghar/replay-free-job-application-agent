@@ -357,7 +357,7 @@ Tasks 19–22 known issues ─► Checkpoint G                │
                                                               Task 30 research doc (Q1, Q4, Q7) ─► Task 31 demo script + packaging ─► Checkpoint I
 ```
 
-- [ ] **Task 23: `add-baseline-b`** — `jobagent/baseline/agent_b.py`: AI once per page, no memory. One metered call returns every action for the page as a JSON array; each action goes through V1, executes, V2 read-back, the shared success gate; V4 allows one retry of the page call with the concrete errors. *First to cut if behind (plan).*
+- [x] **Task 23: `add-baseline-b`** (done: this PR) — `jobagent/baseline/agent_b.py`: AI once per page, no memory. One metered call returns every action for the page as a JSON array; each action goes through V1, executes, V2 read-back, the shared success gate; V4 allows one retry of the page call with the concrete errors. *First to cut if behind (plan).*
   - *Acceptance criteria:*
     - [ ] mock form: POST received with exactly 1 step-decision call (+ at most 1 retry), metered through the shared client
     - [ ] a real-domain run is fill-only with the same gate as Baseline A and ours; sensitive fields are code-filled (V6), never sent to the model

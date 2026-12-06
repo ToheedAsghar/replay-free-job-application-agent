@@ -309,6 +309,8 @@ def save_playbook(builder: PlaybookBuilder, store: PlaybookStore, *, replace: bo
 class BaselineA:
     """AI-every-step baseline: fill the form, then report through the shared success gate."""
 
+    label = "Baseline A"  # printed with the run totals; Baseline B overrides it
+
     def __init__(
         self,
         *,
@@ -625,7 +627,7 @@ class BaselineA:
         totals = self.client.meter.totals(self.run_id)
         tokens = totals["prompt_tokens"] + totals["completion_tokens"]
         print(
-            f"Baseline A run {self.run_id}: {totals['calls']} LLM calls, "
+            f"{self.label} run {self.run_id}: {totals['calls']} LLM calls, "
             f"{tokens} tokens ({totals['prompt_tokens']} prompt + {totals['completion_tokens']} completion), "
             f"cost ${totals['cost_usd']:.6f}"
         )

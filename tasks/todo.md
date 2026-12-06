@@ -97,7 +97,7 @@ Context: tasks/plan.md · one branch + one PR per task · user approves every me
 - [ ] Tasks 18–22 merged or dropped by you; open items resolved or moved to `docs/edge-cases.md`; Task 14 demo run once more (PAID, about $0.01)
 
 ## Phase 4 — Compare and package
-- [ ] **Task 23: add-baseline-b** — AI once per page, shared gate + meter (first to cut)
+- [x] **Task 23: add-baseline-b** — AI once per page, shared gate + meter (first to cut)
   - Deps: Checkpoint G · Scope: M
 - [ ] **Task 24: freeze-the-job-set** — `demo/pick_jobs.py` + `demo/jobs.json`, seeded · *needs: N (recommended 5 + mock)*
   - Deps: none · Scope: S
