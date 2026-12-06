@@ -1,0 +1,16 @@
+.git
+.github
+.venv
+.env
+.pytest_cache
+.ruff_cache
+__pycache__
+*.pyc
+storage
+tests
+tasks
+docs
+specs
+broken_page
+demo
+PHASES.md

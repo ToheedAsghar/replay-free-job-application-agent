@@ -198,6 +198,19 @@ python demo/scenario4_broken.py
 # Self-asserts all criteria; exits non-zero on failure
 ```
 
+### Docker
+
+```bash
+docker build -t jobagent .
+docker run --rm jobagent                                   # prints usage
+docker run --rm --ipc=host --entrypoint bash jobagent docker/smoke.sh   # smoke run: mock ATS, no API key, no cost
+
+# a real job: mount your profile read-only and pass the key
+docker run --rm --ipc=host -v ~/.jobagent:/home/pwuser/.jobagent:ro -e OPENAI_API_KEY jobagent <job-url>
+```
+
+The image holds no `.env`, profile or `storage/`. The smoke run replays a seeded playbook (`docker/seed/`, made without any model call by `PYTHONPATH=. python docker/make_seed.py`) against the mock ATS. A playbook learned inside a container is lost when it exits; mount a folder at `/app/storage` to keep it.
+
 ## Development
 
 ### Linting and formatting

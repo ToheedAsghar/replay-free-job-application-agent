@@ -59,4 +59,10 @@ One branch + one PR per concern, squash merge, user approval before every merge.
 ## Phase 4 — Compare and package
 
 - **Start:** pending
+- **Docker smoke run (Task 18, run by the user on their machine, 2026-12-06):**
+  - Image: `docker build -t jobagent .` from `mcr.microsoft.com/playwright/python:v1.65.2-noble`; runs as `pwuser`; no `.env`, profile or storage content inside.
+  - `docker run --rm jobagent` prints the `jobagent.apply` usage.
+  - `docker run --rm --ipc=host --entrypoint bash jobagent docker/smoke.sh`: replay of the committed seed playbook (`127.0.0.1:7efcba018988`) against the mock ATS, 7 fields `ok`, `replay LLM calls: 0, tokens: 0, cost $0.000000`, `success gate: ok=True`, `new meter rows: 0`, then `SMOKE OK`.
+  - The seed was written with no API call (`PYTHONPATH=. python docker/make_seed.py`, scripted stand-in model); `tests/test_docker_seed.py` fails if it goes stale.
+
 - **Exit check:** pending — three-way metrics table, research doc measured numbers, README, Dockerfile smoke run, demo video, deliverable packaging.
