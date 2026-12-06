@@ -343,3 +343,49 @@ def test_other_company_questions_still_reach_the_ai(tmp_path: Path) -> None:
     resolver = _resolver(ask=ask, store=PlaybookStore(root=tmp_path))
     resolver.answer("Company website")
     ask.assert_called_once()
+
+
+# ── Task 20 review: attribute questions about the employer are not the employer's name ──
+
+EMPLOYER_ATTRIBUTE_QUESTIONS = [
+    "Most recent company website",
+    "Current company website",
+    "Current employer address",
+    "Present employer's phone",
+    "Current company size",
+    "Years at current company",
+    "Current employer start date",
+    "Please present your employer reference",
+]
+
+
+@pytest.mark.parametrize("question", EMPLOYER_ATTRIBUTE_QUESTIONS)
+def test_employer_attribute_questions_never_match_the_employer_fact(question: str) -> None:
+    result = _matcher().match(question)
+    assert result is None or result.target != "fact:current_employer", (question, result)
+
+
+@pytest.mark.parametrize("question", EMPLOYER_ATTRIBUTE_QUESTIONS)
+def test_employer_attribute_questions_still_reach_the_ai(question: str, tmp_path: Path) -> None:
+    ask = MagicMock(return_value=f'{{"action": "fill_text", "field": "{question}", "value": "x"}}')
+    resolver = _resolver(ask=ask, store=PlaybookStore(root=tmp_path))
+    resolver.answer(question)
+    ask.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "question",
+    ["Current Company", "Current company name", "What is your current employer?", "What's your current company?"]
+    + ["Current or most recent employer", "Current/most recent employer", "Most recent company"],
+)
+def test_fact_only_covers_the_plain_employer_question(question: str) -> None:
+    from jobagent.matcher.resolver import _fact_only
+
+    assert _fact_only(question)
+
+
+@pytest.mark.parametrize("question", EMPLOYER_ATTRIBUTE_QUESTIONS + ["Previous employer", "Company", "Employer"])
+def test_fact_only_does_not_cover_other_questions(question: str) -> None:
+    from jobagent.matcher.resolver import _fact_only
+
+    assert not _fact_only(question)

@@ -25,7 +25,12 @@ from jobagent.validation.retry import run_with_one_retry
 # Questions only a profile fact may answer, never the AI (Task 20). A missing fact is an
 # honest failure with no metered call: asked, the model invents a value or a field name and
 # each attempt wastes two calls. One place, like V6's SENSITIVE_MARKERS.
-FACT_ONLY_MARKERS: tuple[str, ...] = (r"\b(?:current|present|latest|most recent)\b.{0,20}\b(?:employer|company)\b",)
+FACT_ONLY_MARKERS: tuple[str, ...] = (
+    # the whole question is "current / present / latest / most recent [or ...] employer|company [name]"
+    # — anchored, so "current company website" or "years at current company" still reach the model
+    r"^\W*(?:what(?:'s|’s| is) )?(?:your )?(?:current|present|latest|most recent)"
+    r"(?:(?: or |\s*/\s*)(?:current|present|latest|most recent))? (?:employer|company)(?: name)?\W*$",
+)
 
 
 def _fact_only(question: str) -> bool:

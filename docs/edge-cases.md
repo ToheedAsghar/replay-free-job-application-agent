@@ -247,6 +247,12 @@ reported as unfilled, the run is not ok, and 0 calls are spent. Tests:
 `tests/test_replay.py::test_replay_fills_current_employer_from_profile_with_no_ai`,
 `::test_replay_missing_current_employer_fails_honestly_with_no_ai_call`.
 
-Limits: other company questions (company website, years at a company) still reach the model.
+Attribute questions about the employer (company website, address, phone, size, years at the
+company, start date) are neither answered with the employer's name (`_FACT_QUALIFIERS` in
+`jobagent/matcher/matcher.py`) nor blocked from the model (the fact-only pattern is anchored to
+the plain question). Tests: `tests/test_matcher.py::test_employer_attribute_questions_never_match_the_employer_fact`,
+`::test_employer_attribute_questions_still_reach_the_ai`, `::test_fact_only_does_not_cover_other_questions`.
+
+Limits: those attribute questions still reach the model, as any new question does.
 The learn path (Baseline A) still lets the model see this field; only replay and the resolver
 are closed.
