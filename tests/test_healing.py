@@ -1073,7 +1073,7 @@ def test_replay_runner_heals_hard_break_with_single_repair_row(tmp_path: Path, c
         def fake_make_repair(*, run_id: str, meter: Meter, **_kwargs: object):
             return make_repair(run_id=run_id, meter=meter, sdk=sdk)
 
-        def fake_make_ask(run_id: str, meter: Meter, profile: dict):
+        def fakemake_ask(run_id: str, meter: Meter, profile: dict):
             def ask(question: str, feedback: str | None = None) -> str:
                 ask_calls.append(question)
                 return json.dumps({"action": "fill_text", "field": question, "value": "SPY"})
@@ -1081,7 +1081,7 @@ def test_replay_runner_heals_hard_break_with_single_repair_row(tmp_path: Path, c
             return ask
 
         monkeypatch.setattr("jobagent.replay.__main__.make_repair", fake_make_repair)
-        monkeypatch.setattr("jobagent.replay.__main__._make_ask", fake_make_ask)
+        monkeypatch.setattr("jobagent.replay.__main__.make_ask", fakemake_ask)
         monkeypatch.setattr(
             "jobagent.replay.__main__.Meter",
             lambda: Meter(path=tmp_path / "tokens.jsonl", pricing=TEST_PRICING),

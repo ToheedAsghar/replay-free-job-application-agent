@@ -35,7 +35,7 @@ def _ask_messages(question: str, profile: dict, feedback: str | None = None) -> 
     return [{"role": "user", "content": hide_local_paths(content, profile)}]
 
 
-def _make_ask(run_id: str, meter: Meter, profile: dict) -> Callable[[str, str | None], str]:
+def make_ask(run_id: str, meter: Meter, profile: dict) -> Callable[[str, str | None], str]:
     """One metered call per truly new question (V1-validated, V5-persisted by the resolver)."""
     client = LLMClient(meter=meter, run_id=run_id)
 

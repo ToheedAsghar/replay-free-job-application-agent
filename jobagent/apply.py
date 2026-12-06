@@ -30,7 +30,7 @@ from jobagent.llm.client import LLMClient
 from jobagent.llm.meter import Meter
 from jobagent.recorder import PlaybookBuilder, PlaybookStore, ats_family
 from jobagent.replay.executor import ReplayResult
-from jobagent.replay.runner import _make_ask, print_result, replay_once
+from jobagent.replay.runner import make_ask, print_result, replay_once
 from jobagent.validation.retry import RunLimitExceeded
 from jobagent.validation.verify import GateResult, success_gate
 
@@ -55,10 +55,16 @@ def _is_local(host: str) -> bool:
         return False
 
 
+def _is_ats_host(url: str, *domains: str) -> bool:
+    """The URL's host is one of the domains or a subdomain of one (`notlever.co` is not `lever.co`)."""
+    host = (urlparse(url).hostname or "").lower()
+    return any(host == domain or host.endswith("." + domain) for domain in domains)
+
+
 def _company_from_url(url: str) -> str:
     parsed = urlparse(url)
     host = (parsed.hostname or "").lower()
-    if any(host == ats or host.endswith("." + ats) for ats in _ATS_HOSTS):
+    if _is_ats_host(url, *_ATS_HOSTS):
         name = next((part for part in parsed.path.split("/") if part and part != "embed"), "")
     else:
         labels = host.split(".")
@@ -76,10 +82,10 @@ def derive_context(url: str, title: str, *, role: str = "", company: str = "") -
     """
     title = " ".join(title.split())
     found = re.match(r"^Job Application for (?P<role>.+) at (?P<company>.+)$", title)
-    if found is None and (urlparse(url).hostname or "").endswith("lever.co"):
+    if found is None and _is_ats_host(url, "lever.co"):
         found = re.match(r"^(?P<company>.+?) - (?P<role>.+)$", title)
     if found is None:
-        found = re.match(r"^(?P<role>[^|]+?) at (?P<company>[^|]+?)(?: \|.*)?$", title)
+        found = re.match(r"^(?P<role>[^|]+) at (?P<company>[^|]+?)(?: \|.*)?$", title)
     parts = found.groupdict() if found else {}
     if parts.get("role", "").casefold() in _NOT_A_ROLE:
         parts = {}
@@ -174,7 +180,7 @@ def main(argv: list[str] | None = None) -> int:
                 context=context,
                 run_id=run_id,
                 meter=meter,
-                ask=_make_ask(run_id, meter, profile),
+                ask=make_ask(run_id, meter, profile),
                 repair=make_repair(run_id=run_id, meter=meter),
                 family=family,
             )

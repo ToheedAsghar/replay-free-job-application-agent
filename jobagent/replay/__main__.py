@@ -26,7 +26,7 @@ from jobagent.config import ProfileError, load_profile
 from jobagent.healing import make_repair
 from jobagent.llm.meter import Meter
 from jobagent.recorder import PlaybookStore
-from jobagent.replay.runner import _make_ask, print_result, replay_once
+from jobagent.replay.runner import make_ask, print_result, replay_once
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -54,7 +54,7 @@ def main(argv: list[str] | None = None) -> int:
     domain = urlparse(args.url).hostname or ""
     run_id = uuid4().hex[:12]
     meter = Meter()
-    ask = None if args.no_ask else _make_ask(run_id, meter, profile)
+    ask = None if args.no_ask else make_ask(run_id, meter, profile)
 
     results = []
     for attempt in (1, 2):

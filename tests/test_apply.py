@@ -98,7 +98,7 @@ def llm(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     def no_replay_call(*_args, **_kwargs):
         pytest.fail("replay tried to call the model")
 
-    monkeypatch.setattr(apply, "_make_ask", lambda *_args: no_replay_call)
+    monkeypatch.setattr(apply, "make_ask", lambda *_args: no_replay_call)
     monkeypatch.setattr(apply, "make_repair", lambda **_kwargs: no_replay_call)
     return fake
 
@@ -216,6 +216,20 @@ def test_playbook_of_another_profile_is_not_replayed_or_relearned(tmp_path: Path
         # an ATS host never names the company
         ("https://job-boards.greenhouse.io/affirm/jobs/1", "Apply", ("", "Affirm")),
         ("http://127.0.0.1:8000/", "Apply — Mock ATS", ("", "")),
+        # " at " inside the role: the company is what follows the last one
+        ("https://careers.initech.com/jobs/1", "Engineer at Scale at Initech", ("Engineer at Scale", "Initech")),
+        (
+            "https://careers.initech.com/jobs/1",
+            "Engineer at Scale at Initech | Careers",
+            ("Engineer at Scale", "Initech"),
+        ),
+        (
+            "https://job-boards.greenhouse.io/affirm/jobs/1",
+            "Job Application for Engineer at Scale at Affirm",
+            ("Engineer at Scale", "Affirm"),
+        ),
+        # only lever.co itself uses the Lever title shape, not a look-alike host
+        ("https://notlever.co/jobs/1", "Initech - Backend Engineer", ("", "Notlever")),
     ],
 )
 def test_role_and_company_come_from_title_and_url(url: str, title: str, expected: tuple[str, str]) -> None:
