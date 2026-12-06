@@ -9,7 +9,7 @@ persisted silently.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from jobagent.validation import ValidationError
 
@@ -31,6 +31,9 @@ class Step:
     action: str
     value: str
     strategies: list[SelectorStrategy]
+    # earlier names of this field: a repair that re-keys the step keeps the old name here,
+    # so a form that still uses it replays from the same playbook
+    aliases: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -133,6 +136,7 @@ class PlaybookBuilder:
                 action=step.action,
                 value=step.value,
                 strategies=[SelectorStrategy(s.type, s.selector, s.successes) for s in step.strategies],
+                aliases=list(step.aliases),
             )
         return builder
 
@@ -210,6 +214,7 @@ class PlaybookBuilder:
                     (SelectorStrategy(s.type, s.selector, s.successes) for s in step.strategies),
                     key=lambda strategy: -strategy.successes,
                 ),
+                aliases=list(step.aliases),
             )
             for key in self._order
             for step in (self._steps[key],)

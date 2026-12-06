@@ -33,6 +33,7 @@ def _playbook_from_dict(data: dict[str, Any]) -> Playbook:
             action=step["action"],
             value=step["value"],
             strategies=[SelectorStrategy(**strategy) for strategy in step["strategies"]],
+            aliases=[str(alias) for alias in step.get("aliases", [])],
         )
         for step in data["steps"]
     ]

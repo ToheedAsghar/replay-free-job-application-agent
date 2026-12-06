@@ -13,7 +13,7 @@ or mechanism. Nothing is marked handled or tested without a real pointer; gaps s
 Table qualifier **(unit guard)** — covered by unit tests of the V2/V4 validation primitives; the
 end-to-end procedure belongs to a later task (entries 3 and 10 say which).
 
-Last updated: 2026-12-06 (after Task 20 — current employer fact; earlier: Task 19 — consent setting; earlier: Task 16 — free text owned by a template; earlier: Task 13, the broken-page break surface; Phase 1 exit check was 2026-12-02).
+Last updated: 2026-12-06 (after Task 21 — re-key keeps both names; earlier: Task 20 — current employer fact; earlier: Task 19 — consent setting; earlier: Task 16 — free text owned by a template; earlier: Task 13, the broken-page break surface; Phase 1 exit check was 2026-12-02).
 
 ## Status at a glance
 
@@ -35,6 +35,7 @@ Last updated: 2026-12-06 (after Task 20 — current employer fact; earlier: Task
 | 14 | Drifted optional sensitive fields not refilled | known limitation |
 | 15 | Company-specific free text learned on another company | tested |
 | 16 | "Current company" question with no profile value | tested |
+| 17 | A repair re-keys a field and breaks the other forms of the family | tested |
 
 ## Entries
 
@@ -256,3 +257,18 @@ the plain question). Tests: `tests/test_matcher.py::test_employer_attribute_ques
 Limits: those attribute questions still reach the model, as any new question does.
 The learn path (Baseline A) still lets the model see this field; only replay and the resolver
 are closed.
+
+### 17. A repair re-keys a field and breaks the other forms of the family — tested
+
+On the Reddit run "Preferred Name" was re-keyed to "Preferred First Name" by a repair, which replaced
+the old name in the playbook. A form that still said "Preferred Name" (Affirm) would then need a repair
+of its own. **Fixed (Task 21):** a re-key keeps the old name in `Step.aliases` (saved in the playbook;
+files saved before aliases existed still load). Replay matches a step by its field, then by each
+alias, so both forms replay from one playbook with no repair call. The hard-break demo still spends
+exactly 1 repair row: the re-key itself, then 0 on the re-runs. Tests:
+`tests/test_healing.py::test_rekey_keeps_both_names_and_both_forms_replay_from_one_playbook`,
+`::test_aliases_survive_save_load_and_builder_roundtrip`, and the unchanged
+`::test_hard_break_one_repair_row_rekeys_playbook_and_reruns_free`.
+
+Limit: the alias list grows by one name per re-key and is never pruned. Two different learned
+fields that drift to the same label are still ambiguous, as before.

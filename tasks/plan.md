@@ -301,7 +301,7 @@ Context: the Reddit run and the Task 14 demo left seven open items (listed in `t
   - *Files:* `jobagent/baseline/agent_a.py`, `jobagent/replay/executor.py`, `test_data/profile.json`, `specs/validation.md` (V6 list, if the category set changes), tests
   - *Scope:* M
 
-- [x] **Task 20: `handle-current-company-question`** (done: PR pending) — the profile has no company, the AI invented a field name, and each attempt wastes 2 calls. *Needs from you:* **Recommended:** add `facts.current_employer` (test value) to the test profile and answer it as a fact; a profile without it leaves the field empty and reports it, with no AI call.
+- [x] **Task 20: `handle-current-company-question`** (done: PR #35) — the profile has no company, the AI invented a field name, and each attempt wastes 2 calls. *Needs from you:* **Recommended:** add `facts.current_employer` (test value) to the test profile and answer it as a fact; a profile without it leaves the field empty and reports it, with no AI call.
 
   - *Findings from reading the code (2026-12-06):*
     - Facts are matched in `jobagent/matcher/matcher.py` against `profile["facts"][*]["accepted_wordings"]`, with guard words that stop a near-miss from matching. **Adding `facts.current_employer` with wordings like "current company", "current employer", "most recent employer" is data plus one guard-word check, not a new mechanism.**
@@ -314,7 +314,7 @@ Context: the Reddit run and the Task 14 demo left seven open items (listed in `t
   - *Files:* `test_data/profile.json`, `jobagent/matcher/`, tests
   - *Scope:* S
 
-- [ ] **Task 21: `keep-both-names-on-rekey`** — "Preferred Name" was re-keyed to "Preferred First Name" on Reddit, which can break the Affirm playbook. Repair keeps the old step and adds the new one instead of replacing it. *Recommended:* yes.
+- [x] **Task 21: `keep-both-names-on-rekey`** (done: PR pending) — "Preferred Name" was re-keyed to "Preferred First Name" on Reddit, which can break the Affirm playbook. Repair keeps the old step and adds the new one instead of replacing it. *Recommended:* yes.
   - *Acceptance criteria:*
     - [ ] after a re-key both names replay from one playbook
     - [ ] the Task 14 demo still reports exactly 1 repair row on the hard break

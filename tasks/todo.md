@@ -88,7 +88,7 @@ Context: tasks/plan.md · one branch + one PR per task · user approves every me
   - Deps: decision · Scope: M
 - [x] **Task 20: handle-current-company-question** — `facts.current_employer` answered free; missing value fails honestly, no call · *needs: your choice*
   - Deps: decision · Scope: S
-- [ ] **Task 21: keep-both-names-on-rekey** — repair keeps the old and new step names · *needs: your OK (recommended yes)*
+- [x] **Task 21: keep-both-names-on-rekey** — repair keeps the old and new step names · *needs: your OK (recommended yes)*
   - Deps: decision · Scope: S–M
 - [ ] **Task 22: explain-repair-call-variance** — cause of the 2 repair calls on replay 4, or 3 clean runs; PAID (about $0.01 per demo run) · *needs: repro plan OK*
   - Deps: decision · Scope: S–M

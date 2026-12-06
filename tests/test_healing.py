@@ -1306,3 +1306,68 @@ def test_repair_prompt_carries_previous_selectors_and_page_order_rule() -> None:
     assert '"previous_selectors": ["[id=\\"resume_old\\"]"]' in content
     assert "/secret/resume.pdf" not in content
     assert "in page order" in content
+
+
+# ── Task 21: a re-key keeps the old name, so one playbook replays both forms ──
+
+ORIGINAL_PAGE = """<!doctype html><html><body><form>
+  <label for="full_name">Full name</label>
+  <input id="full_name" name="full_name" type="text" aria-required="true">
+  <button type="submit">Submit application</button>
+</form></body></html>"""
+
+
+def test_rekey_keeps_both_names_and_both_forms_replay_from_one_playbook(sessions, tmp_path: Path) -> None:
+    server, url = _serve(tmp_path, HARD_PAGE)
+    try:
+        session = sessions(expected_domain="127.0.0.1")
+        family = _family_of(session, url)
+        store = PlaybookStore(root=tmp_path / "store")
+        store.save(_learned_full_name_playbook(family).build())
+        reply = json.dumps([{"step_field": "Full name", "page_key": "Given name", "selector": "#given"}])
+        sdk = _fake_sdk(reply)
+        meter = Meter(path=tmp_path / "tokens.jsonl", pricing=TEST_PRICING)
+        _executor(session, store, repair=make_repair(run_id="rk", meter=meter, sdk=sdk)).run(url)
+        assert sdk.chat.completions.create.call_count == 1
+
+        # both names are in the SAVED playbook (a reload proves it was persisted)
+        healed = store.load(family)
+        assert len(healed.steps) == 1
+        assert healed.steps[0].field == "Given name"
+        assert healed.steps[0].aliases == ["Full name"]
+    finally:
+        server.shutdown()
+
+    # the original form (old label) now replays from the same playbook with 0 repair calls
+    server2, original_url = _serve(tmp_path, ORIGINAL_PAGE)
+    try:
+        calls: list[dict] = []
+
+        def repair_spy(payload: dict) -> list[dict]:
+            calls.append(payload)
+            return []
+
+        # same family key, pinned: the two pages differ, the playbook is one
+        result = _executor(session, store, repair=repair_spy).run(original_url, family=family)
+        assert calls == []
+        assert result.ok, (result.failed, result.unfilled)
+        assert session.page.input_value("#full_name") == "Jordan Example"
+        assert len(_rows(tmp_path / "tokens.jsonl")) == 1  # still only the one repair row
+    finally:
+        server2.shutdown()
+
+
+def test_aliases_survive_save_load_and_builder_roundtrip(tmp_path: Path) -> None:
+    builder = _learned_full_name_playbook("example.com:abc")
+    playbook = builder.build()
+    playbook.steps[0].aliases = ["Preferred Name"]
+    store = PlaybookStore(root=tmp_path / "store")
+    store.save(playbook)
+    assert store.load("example.com:abc").steps[0].aliases == ["Preferred Name"]
+    assert PlaybookBuilder.from_playbook(store.load("example.com:abc")).build().steps[0].aliases == ["Preferred Name"]
+    # a playbook file written before aliases existed still loads
+    path = store.playbook_path("example.com:abc")
+    data = json.loads(path.read_text())
+    del data["steps"][0]["aliases"]
+    path.write_text(json.dumps(data))
+    assert store.load("example.com:abc").steps[0].aliases == []

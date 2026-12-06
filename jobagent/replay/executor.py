@@ -636,7 +636,11 @@ class ReplayExecutor:
             unmatched_steps[:] = [candidate for candidate in unmatched_steps if candidate is not step]
             # V5: patch only after the locator check AND V2 passed
             if step.field != page_key:
-                step.field = page_key  # re-key (label drift)
+                # re-key (label drift) — keep the old name so a form that still uses it replays too
+                if step.field not in step.aliases:
+                    step.aliases.append(step.field)
+                step.field = page_key
+                step.aliases = [alias for alias in step.aliases if alias != page_key]
             for strategy in step.strategies:
                 if strategy.selector == selector:
                     strategy.successes += 1
@@ -729,6 +733,10 @@ class ReplayExecutor:
             if step.action == "click":
                 continue  # replay is fill-only: Submit handling stays with the run drivers
             match = self._match_entry(step.field, index)
+            for alias in step.aliases:  # an earlier name still on the page: same step, no repair
+                if match is not None:
+                    break
+                match = self._match_entry(alias, index)
             if match is None:
                 # field not on this form — per-field routing, playbook may be a
                 # superset. Kept as a rung-(c) candidate: if a required field is
