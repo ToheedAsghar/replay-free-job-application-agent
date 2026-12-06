@@ -137,3 +137,17 @@ def test_the_mock_ats_context_serves_and_stops() -> None:
 
     with common.mock_ats(port=8765) as url:
         assert b"Full name" in urllib.request.urlopen(url, timeout=5).read()
+
+
+def test_scenario2_replays_only_jobs_that_were_learned_and_passed() -> None:
+    """Found by a real run: another company's form shares the family fingerprint, so its replay is a TRANSFER
+    (new questions, paid), not a 0-call replay. Only a job whose learn leg passed belongs in scenario 2."""
+    driver = _load("scenario2_similar_forms")
+    manifests = [
+        {"agent": "ours", "leg": "learn", "job": "https://x/affirm", "ok": True},
+        {"agent": "ours", "leg": "learn", "job": "https://x/figma", "ok": False},  # the playbook was never saved
+        {"agent": "ours", "leg": "replay", "job": "https://x/cloudflare", "ok": True},  # replayed, never learned
+        {"agent": "baseline_a", "leg": "single", "job": "https://x/reddit", "ok": True},
+    ]
+    assert driver.learned_jobs(manifests) == ["https://x/affirm"]
+    assert driver.learned_jobs([]) == []
