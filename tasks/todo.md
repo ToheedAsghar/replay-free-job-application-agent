@@ -67,3 +67,56 @@ Context: tasks/plan.md · one branch + one PR per task · user approves every me
 
 ### Phase 3 exit check (user present)
 - [x] Broken page heals; the next run costs zero tokens — meter-row deltas logged in `PHASES.md`; user approves → Phase 4
+
+# Phase 3b / 3c / 4 — Task List (remaining)
+
+Context: tasks/plan.md · one branch + one PR per task · user approves every merge · TDD · paste `make lint` + `make test` into every PR description. PAID steps need your go-ahead each time.
+
+## Phase 3b — One-command apply
+- [x] **Task 15: profile-and-resume-location** — PRs #29 (merged)
+- [x] **Task 16: add-apply-command** — PR #31 (merged)
+- [x] **Task 17: document-apply-command** — README fixed to match the code (setup, profile, the one command, costs, limits)
+  - Deps: Tasks 15–16 · Scope: S
+
+### Checkpoint F — one-command exit check (user present, PAID)
+- [ ] Fresh profile in `~/.jobagent/` + one real URL: unknown family learns and fills; a second run makes 0 learn calls; numbers logged in `PHASES.md`; user approves
+
+## Phase 3c — Close the known issues (decisions first)
+- [x] **Task 18: add-dockerfile-and-smoke-run** — Dockerfile + mock smoke run in the container (no key, no cost); logged in `PHASES.md`
+  - Deps: none · Scope: S–M
+- [ ] **Task 19: add-consent-setting** — consent checkbox from a profile setting; AI never answers it · *needs: name/default (recommended `sensitive.consent_demographic_data`, no default)*
+  - Deps: decision · Scope: M
+- [ ] **Task 20: handle-current-company-question** — `facts.current_employer` answered free; missing value fails honestly, no call · *needs: your choice*
+  - Deps: decision · Scope: S
+- [ ] **Task 21: keep-both-names-on-rekey** — repair keeps the old and new step names · *needs: your OK (recommended yes)*
+  - Deps: decision · Scope: S–M
+- [ ] **Task 22: explain-repair-call-variance** — cause of the 2 repair calls on replay 4, or 3 clean runs; PAID (about $0.01 per demo run) · *needs: repro plan OK*
+  - Deps: decision · Scope: S–M
+
+### Checkpoint G — known issues closed (user present)
+- [ ] Tasks 18–22 merged or dropped by you; open items resolved or moved to `docs/edge-cases.md`; Task 14 demo run once more (PAID, about $0.01)
+
+## Phase 4 — Compare and package
+- [ ] **Task 23: add-baseline-b** — AI once per page, shared gate + meter (first to cut)
+  - Deps: Checkpoint G · Scope: M
+- [ ] **Task 24: freeze-the-job-set** — `demo/pick_jobs.py` + `demo/jobs.json`, seeded · *needs: N (recommended 5 + mock)*
+  - Deps: none · Scope: S
+- [ ] **Task 26: add-run-manifests-and-metrics-report** — manifests + `jobagent/metrics/report.py` (md + csv)
+  - Deps: Task 23 · Scope: M
+- [ ] **Task 27: add-scenario-drivers-1-3** — self-asserting drivers; PAID on real forms
+  - Deps: Tasks 24, 26 · Scope: M
+- [ ] **Task 28: add-baseline-comparison-and-run-all** — `scenario5_baselines.py` + `run_all.sh` → `docs/metrics.md`; PAID
+  - Deps: Tasks 23, 26, 27 · Scope: M
+
+### Checkpoint H — comparison run (user present, PAID)
+- [ ] Measured per-run costs stated first and approved; three-way table from one full run; numbers in `PHASES.md`; user approves
+
+- [ ] **Task 29: measure-snapshot-vs-full-page-tokens** — tokenizer count, no LLM calls · *needs: `tiktoken` OK*
+  - Deps: Task 24 · Scope: S
+- [ ] **Task 30: finish-research-doc** — Q1, Q4, Q7 filled from measured numbers; 8 questions; ≤5pp
+  - Deps: Checkpoint H, Task 29 · Scope: M
+- [ ] **Task 31: write-demo-script-and-submission-drafts** — shot list, email + daily-update drafts, README final polish; you record and send
+  - Deps: Tasks 17, 18, 28, 30 · Scope: M
+
+### Checkpoint I — Phase 4 exit check (user present)
+- [ ] Lint + tests green; Docker smoke logged; research doc ≤5pp with 8 answers; `docs/metrics.md` generated; README commands verified; `PHASES.md` Phase 4 logged; user approves the package
