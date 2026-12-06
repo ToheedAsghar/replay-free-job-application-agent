@@ -74,7 +74,7 @@ The demos use the made-up test profile, never `~/.jobagent`. Each one asserts it
 
 ```bash
 python demo/scenario1_new_site.py --job 0   # a new site is learned once, tokens printed live (paid, about $0.002)
-python demo/scenario2_similar_forms.py      # a learned form replays at 0 calls, identical logs (free)
+python demo/scenario2_similar_forms.py      # replays what scenario 1 learned, at 0 calls, identical logs (free; run it after scenario 1: it fails when nothing was learned)
 python demo/scenario3_something_new.py      # a paraphrased fact is free, a template is labeled, one new question costs 1 call (about $0.0001)
 python demo/scenario4_broken.py             # learn, break the page, heal it with one call, replay free (paid, about $0.008)
 JOBAGENT_RUNS_DIR=storage/runs-comparison python demo/scenario5_baselines.py   # three agents on the frozen jobs (paid, about $0.065)
