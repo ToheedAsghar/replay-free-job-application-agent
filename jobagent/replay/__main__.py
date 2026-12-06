@@ -83,6 +83,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"LLM calls during replay: {totals['calls']}")
     identical = results[0] == results[1]
     print(f"REPLAY DETERMINISM: {'IDENTICAL' if identical else 'DIFFERENT'}")
+    # one row for the whole determinism check: its time, tokens and calls cover BOTH attempts (they share run_id)
     append_manifest(
         agent="ours",
         leg="replay",
