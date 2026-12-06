@@ -65,6 +65,13 @@ def test_a_pick_reads_back_as_the_option_text_even_when_the_box_shows_a_short_fo
     assert read_field(page, index["Country*"]) == "United States +1"  # V2 path used by every agent
 
 
+def test_a_list_loaded_by_its_first_open_is_read_on_that_first_call(page_index) -> None:
+    # Checkpoint J (2026-12-07): the real Affirm Country list is empty on its first open and complete on the
+    # next one; a menu held open never fills in. Fixture Country does the same.
+    page, index = page_index
+    assert combobox.options(page, index["Country*"])[:2] == ["United States +1", "Canada +1"]
+
+
 def test_an_empty_dropdown_reads_back_as_empty(page_index) -> None:
     page, index = page_index
     assert read_field(page, index[REGION]) == ""

@@ -91,6 +91,11 @@ page cleared through the same path; no test makes a page clear a dropdown, so th
 the real Affirm form: 6 of 6 replayed, IDENTICAL twice, 0 calls (`PHASES.md`). Tests:
 `tests/test_dropdown_fill.py::test_replay_fills_learned_dropdowns_with_zero_calls_and_the_same_actions`,
 `::test_replay_fills_a_dropdown_with_no_recorded_step_from_the_profile`.
+**Lazy lists (Checkpoint J, 2026-12-07):** the real Affirm Country list is loaded by its first open, and
+the open menu never shows it (0 options however long it stays open; 244 on the next open). The driver now
+closes an empty first open and opens it once more before typing a query or giving up. Test:
+`tests/test_combobox.py::test_a_list_loaded_by_its_first_open_is_read_on_that_first_call` (fixture Country
+behaves the same way). Cost: an async search list now waits up to 2 s longer before its query is typed.
 **Task 37 (done, not yet run against a real model):** a required, non-sensitive dropdown the profile does
 not answer (or answers with no single matching option, like Cloudflare's sentence-style relocation options)
 gets one bounded call (`jobagent/matcher/ask_option.py`). The call sees the question, the live options and

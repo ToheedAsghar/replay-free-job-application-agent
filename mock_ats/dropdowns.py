@@ -18,6 +18,7 @@ DROPDOWNS: list[dict] = [
         "required": True,
         "options": ["United States +1", "Canada +1", "Mexico +52", "United Kingdom +44", "Pakistan +92"],
         "short": True,  # after a pick the box shows only the dial code, like the real form
+        "lazy": True,  # the first open lists nothing and loads the list; it shows from the next open (real Affirm)
     },
     {
         "id": "question_pronouns",
@@ -100,13 +101,14 @@ def _dropdown_html(spec: dict) -> str:
 _SCRIPT = """
 const SPECS = __SPECS__;
 const state = {};
+const loaded = new Set();
 function shortForm(spec, text) { return spec.short ? text.slice(text.lastIndexOf(' ') + 1) : text; }
 function render(spec) {
   const input = document.getElementById(spec.id);
   const list = document.getElementById('react-select-' + spec.id + '-listbox');
   const query = input.value.toLowerCase();
   const picked = spec.multi ? (state[spec.id] || '').split('; ') : [];
-  const shown = (spec.async && !query) ? [] : spec.options.filter(o => o.toLowerCase().includes(query) && !picked.includes(o));
+  const shown = ((spec.async && !query) || (spec.lazy && !loaded.has(spec.id))) ? [] : spec.options.filter(o => o.toLowerCase().includes(query) && !picked.includes(o));
   list.innerHTML = '';
   shown.forEach((text, n) => {
     const opt = document.createElement('div');
@@ -131,6 +133,7 @@ function close(spec) {
   const input = document.getElementById(spec.id);
   const menu = input.closest('.select__container').querySelector('.select__menu');
   menu.hidden = true;
+  if (spec.lazy) loaded.add(spec.id);  // the list arrived while open, but only the next open shows it
   input.setAttribute('aria-expanded', 'false');
   input.removeAttribute('aria-controls');
   input.value = '';

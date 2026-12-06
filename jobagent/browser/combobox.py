@@ -67,6 +67,19 @@ def _open(page: Any, selector: str, query: str | None = None) -> list[dict[str, 
         listbox = page.evaluate(_LISTBOX_JS, selector) or listbox  # aria-controls appears once open
 
 
+def _open_listed(page: Any, selector: str) -> list[dict[str, Any]]:
+    """Open with no query; an empty first open is closed and opened once more.
+
+    Some lists are fetched by their first open and the open menu never shows them: the real Affirm Country
+    list stays empty however long it is held open, and lists 244 options on the next open (Checkpoint J).
+    """
+    items = _open(page, selector)
+    if not items:
+        _close(page, selector)
+        items = _open(page, selector)
+    return items
+
+
 def _close(page: Any, selector: str) -> None:
     page.keyboard.press("Escape")
     try:
@@ -78,7 +91,7 @@ def _close(page: Any, selector: str) -> None:
 def options(page: Any, entry: dict[str, Any], query: str | None = None) -> list[str]:
     """The dropdown's live option texts. An async list that is empty until typed into gets `query` typed."""
     selector = entry["selector"]
-    items = _open(page, selector)
+    items = _open_listed(page, selector)
     if not items and query:
         _close(page, selector)
         items = _open(page, selector, query)
@@ -90,7 +103,7 @@ def select(page: Any, entry: dict[str, Any], option: str) -> None:
     """Pick the option whose text is exactly `option`; V1 real-option check before any click."""
     selector = entry["selector"]
     wanted = _clean(option)
-    items = _open(page, selector)
+    items = _open_listed(page, selector)
     texts = [item["text"] for item in items]
     if wanted not in texts:
         _close(page, selector)
