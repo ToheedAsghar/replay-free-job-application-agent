@@ -26,7 +26,6 @@ from jobagent.baseline.agent_a import (
     _alias_map,
     _has_drivable,
     _llm_visible_snapshot,
-    _sensitive_key,
     _submit_found,
     build_field_index,
     mock_post_received,
@@ -55,7 +54,7 @@ class BaselineB(BaselineA):
     # ── prompting ────────────────────────────────────────────────────────
 
     def _page_messages(self, snapshot: dict, filled: dict[str, str], feedback: str | None) -> list[dict]:
-        visible_filled = {k: v for k, v in filled.items() if _sensitive_key(k) is None}  # V6
+        visible_filled = self._model_filled(filled)  # V6, and no custom dropdown
         system = (
             "You are filling ONE page of a job application form. Answer ONLY from this profile JSON. "
             "Reply with exactly one JSON array and nothing else (no code fences, no prose), one element per field to act on: "
@@ -166,11 +165,13 @@ class BaselineB(BaselineA):
         last_url = self.session.page.url
         pages_ok = True  # every page's required fields re-read correct BEFORE its click (V2)
         failed_fields: dict[str, str] = {}
+        dropdowns_failed: set[str] = set()  # custom dropdowns the profile could not answer (named by the gate)
         try:
             for _ in range(MAX_PAGES):
                 snapshot = last_snapshot
                 keys, index = build_field_index(snapshot)
                 self._fill_sensitive(index, filled)  # V6: by code, never offered to the model
+                self._fill_dropdowns(index, filled, dropdowns_failed)  # Phase 5: from the profile, by code
                 llm_keys = model_keys(keys, index)
                 if self.session.page.url != last_url:
                     self.guard.reset_page_actions()

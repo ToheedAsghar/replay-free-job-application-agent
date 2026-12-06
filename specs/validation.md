@@ -69,11 +69,11 @@ These amendments were required at review and are part of this spec from day one:
 ### V6 — Sensitive categories: fixed answers only, never AI
 
 - **ID:** V6
-- **Trigger:** two points — (1) when building anything the AI sees (prompt, snapshot sent for a decision), and (2) when accepting an AI response — for any question in a sensitive category: gender, race, disability, veteran status, salary, how-did-you-hear, LGBTQ, pronouns, criminal record/conviction, and consent to demographic-data collection (a user-set profile value; narrow pattern, other consent boxes are not covered).
+- **Trigger:** two points — (1) when building anything the AI sees (prompt, snapshot sent for a decision), and (2) when accepting an AI response — for any question in a sensitive category: gender, race, disability, veteran status, salary, how-did-you-hear, LGBTQ, pronouns, criminal record/conviction, consent to demographic-data collection, and agreement to a candidate privacy policy (both user-set profile values; narrow patterns, other consent boxes are not covered). How-did-you-hear covers "how did you (first) hear / learn / find out" (Phase 5).
 - **Behavior:**
   1. **Never asked** — sensitive questions **and their answers** are excluded from everything the AI is shown: the question text in prompts and snapshots, `profile["sensitive"]` itself, and already-filled sensitive values. They are answered by code from the fixed profile values, and **zero LLM calls** are metered for them.
   2. **Never accepted** — AI output naming a sensitive field is rejected before use, exactly as if it had failed V1.
-- **Failure mode:** rejected AI output never reaches the page and, under V5, never reaches storage. If a fixed profile value cannot satisfy the field (e.g. the option is absent from the DOM), the field **fails honestly and is reported** — there is no AI fallback for a sensitive answer. (Codifies review amendment (a), which has applied since Phase 1.)
+- **Failure mode:** rejected AI output never reaches the page and, under V5, never reaches storage. If a fixed profile value cannot satisfy the field (e.g. the option is absent from the DOM), the field **fails honestly and is reported** — there is no AI fallback for a sensitive answer. A profile value may list fallbacks; for a dropdown the first one that maps to a live option by meaning (V7) is used. (Codifies review amendment (a), which has applied since Phase 1.)
 
 ### V7 — Matcher safety (threshold, guard keywords, opposite pairs)
 

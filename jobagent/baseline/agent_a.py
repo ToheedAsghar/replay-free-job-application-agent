@@ -24,6 +24,7 @@ from typing import Any
 from urllib.parse import urlparse
 from uuid import uuid4
 
+from jobagent.browser import combobox
 from jobagent.browser.dom import (
     CANONICAL_FIELDS,
 )
@@ -40,6 +41,7 @@ from jobagent.config import (
     load_profile,
     profile_fingerprint,
     profile_resume,
+    sensitive_value,
 )
 from jobagent.llm.client import LLMClient
 from jobagent.llm.meter import Meter
@@ -74,13 +76,22 @@ SENSITIVE_MARKERS: dict[str, tuple[str, str]] = {
         r"|\b(?:demographic|self-identif\w*|voluntary)\b.{0,120}\bconsent\b",
         "consent_demographic_data",
     ),
+    # Agreeing to a candidate privacy policy (Reddit: 'By selecting "I agree," I understand that the information
+    # ... Candidate Privacy Policy'): the user's consent to give, never the model's (Phase 5, like the one above).
+    "privacy policy consent": (
+        r"\b(?:agree|consent|acknowledge|understand|accept)\b.{0,240}\bprivacy (?:policy|notice)\b"
+        r"|\bprivacy (?:policy|notice)\b.{0,240}\b(?:agree|consent|acknowledge|accept)\b",
+        "consent_privacy_policy",
+    ),
     "gender": (r"\bgender\b", "gender"),
     "race": (r"\brace\b", "race"),
     "ethnicity": (r"\bethnicit(?:y|ies)\b", "race"),
     "disability": (r"\bdisability\b", "disability"),
     "veteran": (r"\bveterans?\b", "veteran_status"),
+    "military": (r"\bmilitary (?:status|service)\b|\bserved in the military\b", "veteran_status"),
     "salary": (r"\bsalary\b", "salary"),
-    "how did you hear": (r"\bhow did you hear\b", "how_did_you_hear"),
+    # "How did you hear about us?" and the real Affirm wording "How did you first learn about Affirm?"
+    "how did you hear": (r"\bhow did you (?:first )?(?:hear|learn|find out)\b", "how_did_you_hear"),
     "lgbtq": (r"\blgbtq\b", "lgbtq"),
     "transgender": (r"\btransgender\b", "lgbtq"),
     "sexual orientation": (r"\bsexual orientation\b", "lgbtq"),
@@ -371,13 +382,21 @@ class BaselineA:
         self.guard = RunGuard(run_id=self.run_id, meter=client.meter, limits=self.limits)
         self.builder = builder  # optional: records verified actions into a playbook (learn-once seam)
         self.last_problems: dict[str, str] = {}  # the latest final read-back's failures, named by the gate
+        self.dropdown_keys: set[str] = set()  # custom dropdowns seen this run: never shown to the model
+        from jobagent.matcher.matcher import QuestionMatcher  # the matcher package imports this module: import late
+
+        self.matcher = QuestionMatcher(profile=profile)  # V7 fact matching for dropdowns — code, never a model call
 
     # ── prompting ────────────────────────────────────────────────────────
+
+    def _model_filled(self, filled: dict[str, str]) -> dict[str, str]:
+        """Already-filled values the model may see: no sensitive answer (V6), no custom dropdown (filled by code)."""
+        return {k: v for k, v in filled.items() if _sensitive_key(k) is None and k not in self.dropdown_keys}
 
     def _messages(self, snapshot: dict, filled: dict[str, str], hint: str, feedback: str | None) -> list[dict]:
         # V6 constraint (active from Phase 1): sensitive answers never reach the LLM —
         # not as profile data, not as questions, not as already-filled values.
-        visible_filled = {k: v for k, v in filled.items() if _sensitive_key(k) is None}
+        visible_filled = self._model_filled(filled)
         system = (
             "You are driving a job application form, one action at a time. "
             "Answer ONLY from this profile JSON. Reply with exactly one JSON object and nothing else: "
@@ -413,8 +432,8 @@ class BaselineA:
         """Profile-expected value for a field; None = no fixed answer (presence only)."""
         # sensitive categories first: fixed profile value, whatever the widget kind
         sensitive_key = _sensitive_key(key)
-        if sensitive_key and sensitive_key in self.profile.get("sensitive", {}):
-            return str(self.profile["sensitive"][sensitive_key])
+        if sensitive_key and sensitive_value(self.profile, sensitive_key) is not None:
+            return sensitive_value(self.profile, sensitive_key)
         kind = entry["kind"]
         if kind == "file":
             low = key.lower()
@@ -439,14 +458,13 @@ class BaselineA:
 
     def _fill_sensitive(self, index: dict[str, dict[str, Any]], filled: dict[str, str]) -> None:
         """Fill every not-yet-filled sensitive field from profile['sensitive'] (0 tokens)."""
-        sensitive = self.profile.get("sensitive", {})
         for key, entry in list(index.items()):
-            if entry["kind"] == "button" or key in filled:
-                continue
+            if entry["kind"] in {"button", "combobox"} or key in filled:
+                continue  # a sensitive custom dropdown is filled by _fill_dropdowns, from the same profile values
             profile_key = _sensitive_key(key)
-            if profile_key is None or profile_key not in sensitive:
+            value = sensitive_value(self.profile, profile_key) if profile_key is not None else None
+            if value is None:
                 continue
-            value = str(sensitive[profile_key])
             kind = entry["kind"]
             try:
                 if kind == "text":
@@ -471,6 +489,50 @@ class BaselineA:
                 raise  # a tripped V8 limit stops the run — never swallowed here
             except Exception as exc:  # noqa: BLE001 — a fill failure is reported by the gate, not fatal
                 logger.warning("sensitive field %r not auto-filled from profile: %s", key, exc)
+
+    # ── custom dropdowns: answered from the profile by code (Phase 5), never offered to the model ──
+
+    def _fill_dropdowns(self, index: dict[str, dict[str, Any]], filled: dict[str, str], failed: set[str]) -> None:
+        """Fill each custom dropdown the profile answers (0 tokens); a required one it cannot fails by name.
+
+        The profile answer comes from `profile_answers` (V6 sensitive values first, then fixed profile keys,
+        then facts through the V7 matcher); the option is chosen by meaning among the LIVE options (V7, no
+        ties). A dropdown the profile cannot answer is left empty and reported by the gate — never guessed,
+        never sent to the model (Task 37 adds one bounded call for non-sensitive questions).
+        """
+        from jobagent.matcher.profile_answers import answer, choose_option  # imports this module: import late
+
+        for key, entry in list(index.items()):
+            if entry["kind"] != "combobox":
+                continue
+            self.dropdown_keys.add(key)
+            if key in filled or key in failed:
+                continue
+            found = answer(key, self.profile, matcher=self.matcher)
+            if found is None or not found.values:
+                if entry.get("required"):
+                    failed.add(key)
+                    logger.warning(
+                        "required dropdown %r: %s — left empty, reported by the gate",
+                        key,
+                        "the profile does not answer it" if found is None else f"no profile value ({found.source})",
+                    )
+                continue
+            try:
+                option = choose_option(found, combobox.options(self.session.page, entry, query=found.query), key)
+                if option is None:
+                    raise ValidationError("V7", f"no live option means the profile's answer ({found.source})")
+                self._execute_and_verify({"action": "select_option", "field": key, "value": option}, entry)
+            except RunLimitExceeded:
+                raise
+            except Exception as exc:  # noqa: BLE001 — one dropdown fails, the run goes on; the gate names it
+                logger.warning("dropdown %r not filled from the profile: %s", key, exc)
+                if entry.get("required"):
+                    failed.add(key)
+                continue
+            filled[key] = option
+            logger.info("step: select_option field=%r (dropdown, from %s)", key, found.source)
+            self.guard.note_action()
 
     # ── one validated step ───────────────────────────────────────────────
 
@@ -557,6 +619,9 @@ class BaselineA:
                 actual=self._read(entry),
                 kind=self._kind_for(action["field"]),
             )
+        elif at == "select_option" and kind == "combobox":
+            combobox.select(page, entry, str(value))  # V1: an option not in the live list raises before any click
+            verify_readback(action_type="select_option", intended=str(value), actual=self._read(entry))
         elif at == "select_option":
             if kind != "select":
                 raise ValueError(f"select_option is not valid for {kind} field {action['field']!r}")
@@ -620,7 +685,10 @@ class BaselineA:
             expected = self._expected(key, entry)
             kind = entry["kind"]
             try:
-                if kind == "checkbox":
+                if kind == "combobox":
+                    # the option the code chose from the profile is what must still be selected
+                    verify_readback(action_type="select_option", intended=filled[key], actual=self._read(entry))
+                elif kind == "checkbox":
                     verify_readback(action_type="check", intended="checked", actual=self._read(entry))
                 elif kind == "file":
                     actual = self._read(entry, filled[key])
@@ -680,7 +748,8 @@ class BaselineA:
         skipped = [f for f in last_snapshot.get("fields", []) if _is_custom_dropdown(f) and not f.get("hidden")]
         if skipped:
             logger.warning(
-                "%d custom dropdown(s) this agent does not fill (edge-cases.md #1) — a required one fails the gate: %s",
+                "%d custom dropdown(s): filled from the profile by code, never by the model; a required one it "
+                "cannot answer fails the gate (edge-cases.md #1): %s",
                 len(skipped),
                 ", ".join(str(f.get("label") or f.get("id") or "?") for f in skipped),
             )
@@ -691,6 +760,7 @@ class BaselineA:
                 keys, index = build_field_index(snapshot)
                 # V6 constraint: sensitive fields are filled by code, never offered to the LLM
                 self._fill_sensitive(index, filled)
+                self._fill_dropdowns(index, filled, failed)  # Phase 5: from the profile, by code
                 llm_keys = model_keys(keys, index)
                 required = [k for k in keys if index[k]["required"] and index[k]["kind"] != "button"]
                 missing = [k for k in required if k not in filled and k not in failed and k in llm_keys]

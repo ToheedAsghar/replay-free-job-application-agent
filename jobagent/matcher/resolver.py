@@ -16,7 +16,7 @@ from collections.abc import Callable, Mapping
 from typing import Any
 
 from jobagent.baseline.agent_a import _sensitive_key
-from jobagent.config import profile_fingerprint
+from jobagent.config import profile_fingerprint, sensitive_value
 from jobagent.matcher.matcher import QuestionMatcher
 from jobagent.recorder import PlaybookStore
 from jobagent.replay.templates import FreeTextTemplates
@@ -66,8 +66,7 @@ class QuestionResolver:
         # value means honest failure (None), never an AI fallback
         sensitive_key = _sensitive_key(question)
         if sensitive_key is not None:
-            values = self.profile.get("sensitive", {})
-            return str(values[sensitive_key]) if sensitive_key in values else None
+            return sensitive_value(self.profile, sensitive_key)
 
         result = self.matcher.match(question, saved=self.store.load_answers(self.profile_id))
         if result is not None:
@@ -78,10 +77,8 @@ class QuestionResolver:
                 if fact is not None:
                     return str(fact["value"])
             if result.target.startswith("sensitive:"):
-                key = result.target.split(":", 1)[1]
-                values = self.profile.get("sensitive", {})
                 # V6: no value → None; never fall through to ask()
-                return str(values[key]) if key in values else None
+                return sensitive_value(self.profile, result.target.split(":", 1)[1])
             if result.target.startswith("template:") and self.templates is not None:
                 rendered = self.templates.answer_for(question, self.context)
                 if rendered is not None:

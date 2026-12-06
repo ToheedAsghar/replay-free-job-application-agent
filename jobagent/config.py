@@ -99,6 +99,15 @@ def profile_resume(profile: dict) -> Path | None:
     return Path(resume) if resume else None
 
 
+def sensitive_value(profile: dict, key: str) -> str | None:
+    """A sensitive answer as one string: the first one when the profile lists fallbacks (for dropdowns,
+    `jobagent.matcher.profile_answers` tries them in order); None when the profile has none."""
+    raw = profile.get("sensitive", {}).get(key)
+    if isinstance(raw, list):
+        raw = next((item for item in raw if str(item).strip()), None)
+    return None if raw is None else str(raw)
+
+
 def profile_fingerprint(profile: dict) -> str:
     """Identify the answers a profile holds, so learned values are never replayed for another one.
 
