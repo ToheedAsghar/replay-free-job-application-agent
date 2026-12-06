@@ -17,6 +17,7 @@ Replay is fill-only — the hard Submit block keeps real domains untouched.
 from __future__ import annotations
 
 import argparse
+import time
 from pathlib import Path
 from urllib.parse import urlparse
 from uuid import uuid4
@@ -25,6 +26,7 @@ from jobagent.browser.session import BrowserSession
 from jobagent.config import ProfileError, load_profile
 from jobagent.healing import make_repair
 from jobagent.llm.meter import Meter
+from jobagent.metrics.manifest import append_manifest, manifest_path_for
 from jobagent.recorder import PlaybookStore
 from jobagent.replay.runner import make_ask, print_result, replay_once
 
@@ -57,6 +59,7 @@ def main(argv: list[str] | None = None) -> int:
     ask = None if args.no_ask else make_ask(run_id, meter, profile)
 
     results = []
+    started = time.perf_counter()
     for attempt in (1, 2):
         with BrowserSession(expected_domain=domain, allow_submit=False) as session:
             result = replay_once(
@@ -80,6 +83,17 @@ def main(argv: list[str] | None = None) -> int:
     print(f"LLM calls during replay: {totals['calls']}")
     identical = results[0] == results[1]
     print(f"REPLAY DETERMINISM: {'IDENTICAL' if identical else 'DIFFERENT'}")
+    append_manifest(
+        agent="ours",
+        leg="replay",
+        job=args.url,
+        run_id=run_id,
+        ok=identical and all(r.ok for r in results),
+        failed_checks=[entry for r in results for entry in (*r.failed, *r.unfilled)],
+        wall_seconds=time.perf_counter() - started,
+        determinism="IDENTICAL" if identical else "DIFFERENT",
+        path=manifest_path_for(meter.path),
+    )
     return 0 if identical and all(r.ok for r in results) else 1
 
 
