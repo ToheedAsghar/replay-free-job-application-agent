@@ -13,7 +13,7 @@ or mechanism. Nothing is marked handled or tested without a real pointer; gaps s
 Table qualifier **(unit guard)** — covered by unit tests of the V2/V4 validation primitives; the
 end-to-end procedure belongs to a later task (entries 3 and 10 say which).
 
-Last updated: 2026-12-06 (after Task 19 — consent setting; earlier: Task 16 — free text owned by a template; earlier: Task 13, the broken-page break surface; Phase 1 exit check was 2026-12-02).
+Last updated: 2026-12-06 (after Task 20 — current employer fact; earlier: Task 19 — consent setting; earlier: Task 16 — free text owned by a template; earlier: Task 13, the broken-page break surface; Phase 1 exit check was 2026-12-02).
 
 ## Status at a glance
 
@@ -34,6 +34,7 @@ Last updated: 2026-12-06 (after Task 19 — consent setting; earlier: Task 16 �
 | 13 | Consent checkbox answered by the AI | tested |
 | 14 | Drifted optional sensitive fields not refilled | known limitation |
 | 15 | Company-specific free text learned on another company | tested |
+| 16 | "Current company" question with no profile value | tested |
 
 ## Entries
 
@@ -230,3 +231,22 @@ unfilled, when either is missing. Tests: `tests/test_baseline_a.py::test_baselin
 `tests/test_replay.py::test_template_question_without_context_stays_unfilled_and_is_never_asked`,
 `tests/test_apply.py::test_mock_path_learns_fill_only_replays_and_submits_once`.
 Other free text the AI wrote for a question no template owns is still replayed as learned.
+
+### 16. "Current company" question with no profile value — tested
+
+On the Reddit run the profile had no company, so the replay ask pass sent "Current Company" to the
+model, which invented a field name; V1 rejected it and the V4 retry spent a second call. Each
+attempt cost 2 calls and still failed. **Fixed (Task 20):** the profile carries `facts.current_employer`
+(wordings: current company / employer, most recent employer / company), matched like any fact, so a
+set value resolves with 0 calls and is never saved as a learned answer. `FACT_ONLY_MARKERS` in
+`jobagent/matcher/resolver.py` closes the fall-through: a "current / present / latest / most recent"
+employer or company question never reaches the model. With no value the field stays empty, is
+reported as unfilled, the run is not ok, and 0 calls are spent. Tests:
+`tests/test_matcher.py::test_current_employer_resolves_from_profile_with_no_ai`,
+`::test_current_employer_missing_fails_honestly_with_no_ai_call`,
+`tests/test_replay.py::test_replay_fills_current_employer_from_profile_with_no_ai`,
+`::test_replay_missing_current_employer_fails_honestly_with_no_ai_call`.
+
+Limits: other company questions (company website, years at a company) still reach the model.
+The learn path (Baseline A) still lets the model see this field; only replay and the resolver
+are closed.

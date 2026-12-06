@@ -86,7 +86,7 @@ Context: tasks/plan.md · one branch + one PR per task · user approves every me
   - Deps: none · Scope: S–M
 - [x] **Task 19: add-consent-setting** — consent checkbox from a profile setting; AI never answers it · *needs: name/default (recommended `sensitive.consent_demographic_data`, no default)*
   - Deps: decision · Scope: M
-- [ ] **Task 20: handle-current-company-question** — `facts.current_employer` answered free; missing value fails honestly, no call · *needs: your choice*
+- [x] **Task 20: handle-current-company-question** — `facts.current_employer` answered free; missing value fails honestly, no call · *needs: your choice*
   - Deps: decision · Scope: S
 - [ ] **Task 21: keep-both-names-on-rekey** — repair keeps the old and new step names · *needs: your OK (recommended yes)*
   - Deps: decision · Scope: S–M

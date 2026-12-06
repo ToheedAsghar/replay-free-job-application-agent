@@ -295,6 +295,10 @@ The profile is `~/.jobagent/profile.json` plus `resume.pdf` beside it (setup abo
     "work_authorization": {
       "value": "Yes",
       "accepted_wordings": ["are you authorized to work in the united states", "work authorization"]
+    },
+    "current_employer": {
+      "value": "Your Company",
+      "accepted_wordings": ["current company", "current employer", "most recent employer"]
     }
   },
   "sensitive": {
@@ -310,6 +314,8 @@ The profile is `~/.jobagent/profile.json` plus `resume.pdf` beside it (setup abo
 ```
 
 `sensitive.consent_demographic_data` is your own answer to the demographic-data consent box (`"Yes"` checks it; anything else leaves it unchecked). It has no default: set it yourself. If it is missing, the box stays empty and the run reports `ok: False`. The AI never answers it, and only that box is covered (privacy-policy and data-retention consent boxes are not).
+
+`facts.current_employer` answers the "Current company / employer" question. If you leave it out, that field stays empty and the run reports `ok: False`; the model is never asked for it.
 
 ## Project Phases
 

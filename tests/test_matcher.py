@@ -296,3 +296,50 @@ def test_ask_messages_include_public_profile_but_never_sensitive() -> None:
     content = messages[0]["content"]
     assert '"facts"' in content and "work_authorization" in content  # facts are the answer source
     assert "sensitive" not in content and "Prefer not to say" not in content  # V6
+
+
+# ── Task 20: "current company" is a profile fact; with no value it fails honestly, no AI call ──
+
+EMPLOYER_QUESTIONS = [
+    "Current Company",
+    "What is your current employer?",
+    "Current or most recent employer",
+    "Most recent company",
+]
+
+
+@pytest.mark.parametrize("question", EMPLOYER_QUESTIONS)
+def test_current_employer_resolves_from_profile_with_no_ai(question: str, tmp_path: Path) -> None:
+    ask = MagicMock()
+    store = PlaybookStore(root=tmp_path)
+    resolver = _resolver(ask=ask, store=store)
+    assert resolver.answer(question) == "Acme Corp"
+    ask.assert_not_called()
+    assert store.load_answers(TEST_PROFILE_ID) == {}  # a fact is never saved as a learned answer
+
+
+@pytest.mark.parametrize("question", EMPLOYER_QUESTIONS)
+def test_current_employer_missing_fails_honestly_with_no_ai_call(question: str, tmp_path: Path) -> None:
+    profile = load_profile(TEST_PROFILE_PATH)
+    del profile["facts"]["current_employer"]
+    ask = MagicMock()
+    store = PlaybookStore(root=tmp_path)
+    resolver = _resolver(ask=ask, store=store, profile=profile)
+    assert resolver.answer(question) is None
+    ask.assert_not_called()
+    assert store.load_answers(profile_fingerprint(profile)) == {}
+
+
+def test_current_employer_guard_keeps_other_questions_apart() -> None:
+    matcher = _matcher()
+    for question in ("Are you authorized to work in the United States?", "Why do you want to work at this company?"):
+        result = matcher.match(question)
+        assert result is None or result.target != "fact:current_employer", question
+    assert matcher.match("Current Company").target == "fact:current_employer"
+
+
+def test_other_company_questions_still_reach_the_ai(tmp_path: Path) -> None:
+    ask = MagicMock(return_value='{"action": "fill_text", "field": "Company website", "value": "https://x.example"}')
+    resolver = _resolver(ask=ask, store=PlaybookStore(root=tmp_path))
+    resolver.answer("Company website")
+    ask.assert_called_once()

@@ -25,6 +25,7 @@ _FACT_GUARDS: dict[str, tuple[str, ...]] = {
     "sponsorship_needed": ("sponsorship", "visa"),
     "veteran_status": ("veteran", "military"),
     "willing_to_relocate": ("relocate", "relocation"),
+    "current_employer": ("employer", "current company", "most recent company"),
 }
 
 

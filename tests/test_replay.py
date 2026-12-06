@@ -963,19 +963,18 @@ _CONSENT_FORM = """<!doctype html><html><body><form>
 </form></body></html>"""
 
 
-def _consent_replay(sessions, tmp_path: Path, consent: str | None):
+def _resolver_replay(sessions, tmp_path: Path, form: str, mutate_profile, checked_selector: str | None = None):
+    """Replay `form` through the real resolver with an ask that records and answers nothing."""
     from jobagent.matcher import QuestionMatcher, QuestionResolver, load_canonical
 
-    (tmp_path / "index.html").write_text(_CONSENT_FORM, encoding="utf-8")
+    (tmp_path / "index.html").write_text(form, encoding="utf-8")
     handler = partial(SimpleHTTPRequestHandler, directory=str(tmp_path))
     server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{server.server_address[1]}/index.html"
     try:
         profile = load_profile(TEST_PROFILE_PATH)
-        profile["sensitive"].pop("consent_demographic_data", None)
-        if consent is not None:
-            profile["sensitive"]["consent_demographic_data"] = consent
+        mutate_profile(profile)
         with BrowserSession(expected_domain="127.0.0.1") as probe:
             probe.goto(url)
             family = ats_family(url, probe.snapshot())
@@ -986,7 +985,7 @@ def _consent_replay(sessions, tmp_path: Path, consent: str | None):
 
         def ask(question: str, feedback: str | None) -> str:
             asked.append(question)
-            raise AssertionError("the AI must never be asked about consent")
+            raise AssertionError("the AI must not be asked")
 
         resolver = QuestionResolver(
             matcher=QuestionMatcher(profile=profile, canonical=load_canonical()),
@@ -1001,12 +1000,22 @@ def _consent_replay(sessions, tmp_path: Path, consent: str | None):
             templates=FreeTextTemplates(profile["templates"]),
             profile=profile,
             matcher=resolver.answer,
-            ask_matcher=lambda question: asked.append(question),  # records, answers nothing
+            ask_matcher=resolver.answer,  # the production wiring: the ask pass uses the same resolver
         )
         result = executor.run(url)
-        return result, session.page.is_checked("#consent"), asked, store.load_answers(profile_fingerprint(profile))
+        return result, session, asked, store.load_answers(profile_fingerprint(profile))
     finally:
         server.shutdown()
+
+
+def _consent_replay(sessions, tmp_path: Path, consent: str | None):
+    def mutate(profile: dict) -> None:
+        profile["sensitive"].pop("consent_demographic_data", None)
+        if consent is not None:
+            profile["sensitive"]["consent_demographic_data"] = consent
+
+    result, session, asked, saved = _resolver_replay(sessions, tmp_path, _CONSENT_FORM, mutate)
+    return result, session.page.is_checked("#consent"), asked, saved
 
 
 def test_replay_fills_consent_from_profile_without_ai_or_saving(sessions, tmp_path: Path) -> None:
@@ -1023,3 +1032,28 @@ def test_replay_missing_consent_setting_leaves_box_empty_and_run_not_ok(sessions
     assert asked == []  # honest failure: no AI fallback for a sensitive field (V6)
     assert saved == {}
     assert not result.ok
+
+
+# ── Task 20: current employer on replay — a profile fact, never the AI ──
+
+_EMPLOYER_FORM = """<!doctype html><html><body><form>
+  <label for="emp">Current Company</label><input id="emp" name="emp" aria-required="true">
+  <button type="submit">Submit application</button>
+</form></body></html>"""
+
+
+def test_replay_fills_current_employer_from_profile_with_no_ai(sessions, tmp_path: Path) -> None:
+    result, session, asked, saved = _resolver_replay(sessions, tmp_path, _EMPLOYER_FORM, lambda profile: None)
+    assert result.ok, (result.failed, result.unfilled)
+    assert session.page.input_value("#emp") == "Acme Corp"
+    assert asked == [] and saved == {}
+
+
+def test_replay_missing_current_employer_fails_honestly_with_no_ai_call(sessions, tmp_path: Path) -> None:
+    result, session, asked, saved = _resolver_replay(
+        sessions, tmp_path, _EMPLOYER_FORM, lambda profile: profile["facts"].pop("current_employer")
+    )
+    assert not result.ok
+    assert any("Current Company" in entry for entry in result.unfilled)
+    assert session.page.input_value("#emp") == ""
+    assert asked == [] and saved == {}

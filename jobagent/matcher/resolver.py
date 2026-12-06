@@ -11,6 +11,7 @@ exception propagates so the caller can fail that one field without aborting.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Mapping
 from typing import Any
 
@@ -20,6 +21,15 @@ from jobagent.matcher.matcher import QuestionMatcher
 from jobagent.recorder import PlaybookStore
 from jobagent.replay.templates import FreeTextTemplates
 from jobagent.validation.retry import run_with_one_retry
+
+# Questions only a profile fact may answer, never the AI (Task 20). A missing fact is an
+# honest failure with no metered call: asked, the model invents a value or a field name and
+# each attempt wastes two calls. One place, like V6's SENSITIVE_MARKERS.
+FACT_ONLY_MARKERS: tuple[str, ...] = (r"\b(?:current|present|latest|most recent)\b.{0,20}\b(?:employer|company)\b",)
+
+
+def _fact_only(question: str) -> bool:
+    return any(re.search(pattern, question, re.IGNORECASE) for pattern in FACT_ONLY_MARKERS)
 
 
 class QuestionResolver:
@@ -73,8 +83,8 @@ class QuestionResolver:
                     return rendered
             # known target but no resolvable value (e.g. template declined) → try AI below
 
-        if self.ask is None:
-            return None
+        if self.ask is None or _fact_only(question):
+            return None  # fact-only question with no profile value: fail honestly, spend nothing
 
         # V4: one metered ask, then exactly one retry carrying the concrete error —
         # the ONLY AI retry. Nothing invalid is ever persisted (V5); after the retry
