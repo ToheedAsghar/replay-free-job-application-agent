@@ -35,8 +35,23 @@ real sites, $0.064806 in total):
   jobs; AI-every-step and ours passed 3 of 6.
 - The form snapshot is 34 times smaller than the full page (4,590 against 155,932 tokens over the five forms).
 
-What I did not do: a real application is never submitted (fill-only, a hard block), custom dropdowns on real
-forms are skipped, so some required fields stay empty there, and the sample is small.
+Addendum, 2026-12-07 (Phase 5, after the table above was measured):
+
+- Custom dropdowns are now driven. They are filled from the profile by code and never by the model, and a
+  required dropdown left empty fails the success gate by name instead of being skipped.
+- One real Affirm form (made-up profile, fill-only), Checkpoint J, second attempt: the learn run took 11 LLM
+  calls, 14,595 tokens, $0.002291 and 31.6 s, and passed the gate with all 6 dropdowns filled by code (0 calls
+  for them). Two replays then did 12 of 12 actions from the playbook, the same action list both times, 0 LLM
+  calls, 9.8 s and 9.7 s. Replays are slower than the 3.2 s above because they now wait for the page to settle
+  and open six dropdowns.
+- The first attempt failed on the Country dropdown, whose list only loads on its first open. It was found with
+  free probes and fixed. The two attempts cost $0.005703 in total.
+- Not re-measured: the three-way table and its 3-of-6 learn pass rate above are from before this change. The
+  transfer scenario (one playbook replayed on the other companies' forms) is built but has not been run, so
+  no transfer numbers are claimed. The one-call fallback for a dropdown the profile cannot answer is tested
+  with a scripted model only, not yet with a real one.
+
+What I did not do: a real application is never submitted (fill-only, a hard block), and the sample is small.
 [If this is late, say so here in one plain sentence.]
 
 I will book the follow-up call: cal.com/buildg.com/30min.
@@ -58,6 +73,13 @@ Found and fixed three real-form bugs. Next: self-healing.
 repair call (2,342 tokens) and then replays at 0, three runs in a row. `python -m jobagent.apply <url>` does
 learn and replay in one step. Added the AI-once-per-page baseline, the run manifests and the metrics table,
 and the research doc. Known gaps: custom dropdowns, and 3 of 6 learn runs failed on real forms.
+
+**2026-12-07:** Custom dropdowns. A required dropdown the profile cannot answer now fails the gate by name,
+and the agent fills dropdowns from the profile by code (no model call). On the real Affirm form all 6
+dropdowns were filled by code, and two replays ran at 0 LLM calls with identical action lists (the first
+paid attempt failed on the Country list and was fixed; $0.005703 for both). Also in: a one-call fallback for
+an unknown dropdown (tested with a scripted model only) and a transfer scenario (built, not yet run). Next:
+run the transfer scenario and decide whether to re-measure the comparison table.
 
 ## Reminder
 
